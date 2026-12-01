@@ -226,27 +226,29 @@ class AudioEnergyMonitor:
                     else:
                         global_db_peak = max(-45.0, global_db_peak - 0.06)
 
-                    # Each band tracks its own peak, bounded within 22 dB of global peak so silence isn't amplified
-                    min_allowed_peak = global_db_peak - 22.0
-                    db_window = 18.0
+                    # Each band tracks its own peak, bounded within 20 dB of global peak
+                    min_allowed_peak = global_db_peak - 20.0
+                    db_window = 28.0
                     norm_bands: List[float] = []
                     for idx, db in enumerate(band_dbs):
                         if db > band_db_peaks[idx]:
-                            band_db_peaks[idx] = 0.65 * band_db_peaks[idx] + 0.35 * db
+                            band_db_peaks[idx] = 0.75 * band_db_peaks[idx] + 0.25 * db
                         else:
-                            band_db_peaks[idx] = max(min_allowed_peak, band_db_peaks[idx] - 0.05)
+                            band_db_peaks[idx] = max(min_allowed_peak, band_db_peaks[idx] - 0.04)
 
                         floor_db = band_db_peaks[idx] - db_window
                         val = max(0.0, min(1.0, (db - floor_db) / db_window))
                         norm_bands.append(val)
 
-                    # Spatial 3-tap smoothing across adjacent columns
+                    # 5-tap spatial smoothing across columns for a clean, cohesive wave
                     spatial_bands: List[float] = []
+                    weights = (0.12, 0.22, 0.32, 0.22, 0.12)
                     for idx in range(n_bands):
-                        left = norm_bands[idx - 1] if idx > 0 else norm_bands[idx]
-                        center = norm_bands[idx]
-                        right = norm_bands[idx + 1] if idx < n_bands - 1 else norm_bands[idx]
-                        spatial_bands.append(0.20 * left + 0.60 * center + 0.20 * right)
+                        acc = 0.0
+                        for offset, w in zip((-2, -1, 0, 1, 2), weights):
+                            j = max(0, min(n_bands - 1, idx + offset))
+                            acc += norm_bands[j] * w
+                        spatial_bands.append(acc)
 
                     self.on_spectrum(spatial_bands)
 

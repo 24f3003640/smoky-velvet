@@ -89,11 +89,11 @@ class AudioPulseEffect(Effect):
     def update(self, dt: float, current_time: float) -> None:
         if not self.enabled or self.mode != "spectrum":
             return
-        # Frame-rate-synced temporal filter constant (fast attack, silky exponential release)
+        # Frame-rate-synced temporal filter (smooth attack & fluid release, zero jitter)
         dt_clamped = max(0.001, min(0.1, dt))
-        attack_alpha = 1.0 - math.exp(-dt_clamped / 0.032)
-        release_alpha = 1.0 - math.exp(-dt_clamped / 0.13)
-        peak_decay = 0.48 * dt_clamped
+        attack_alpha = 1.0 - math.exp(-dt_clamped / 0.065)
+        release_alpha = 1.0 - math.exp(-dt_clamped / 0.24)
+        peak_decay = 0.40 * dt_clamped
 
         for idx in range(16):
             target = self._target_bands[idx]
@@ -143,8 +143,6 @@ class AudioPulseEffect(Effect):
                 col = SPECTRUM_GRADIENT.sample(min(1.0, row_floor + row_span * 0.5))
                 lit = Color(0, 0, 0).lerp(col, fill)
                 buffer[i] = (lit, 1.0)
-            elif peak > 0.20 and (peak - level) > 0.12 and row_floor <= peak < (row_floor + row_span):
-                buffer[i] = (SPECTRUM_PEAK_CAP, 1.0)
             else:
                 # Dim unlit keys proportionally to music activity so base theme returns on pause
                 buffer[i] = (Color(0, 0, 0), dim_alpha)

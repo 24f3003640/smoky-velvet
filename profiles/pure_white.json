@@ -2,7 +2,7 @@
   "name": "pure_white",
   "description": "Calibrated Pure White daytime profile. Optically balanced for URX Core75 blue/green diode dominance.",
   "version": 1,
-  "base_color_hex": "#FF3A39",
+  "base_color_hex": "#FF3436",
   "brightness": 1.0,
   "reactive_enabled": true,
   "reactive_duration": 0.8,

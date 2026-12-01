@@ -110,12 +110,12 @@ class AudioPulseEffect(Effect):
                 self._fall_vel[idx] += gravity_accel * dt_clamped
                 raw_bars[idx] = max(filtered, cur - self._fall_vel[idx] * dt_clamped)
 
-        # Monstercat smoothing: peaks cascade into smooth neighboring slopes
+        # Monstercat smoothing: peaks cascade into smooth neighboring slopes (tighter 1.85 skirt)
         for j in range(16):
             best = raw_bars[j]
             for i in range(16):
                 if i != j:
-                    skirt = raw_bars[i] / (1.45 ** abs(i - j))
+                    skirt = raw_bars[i] / (1.85 ** abs(i - j))
                     if skirt > best:
                         best = skirt
             self._bands[j] = best
@@ -139,27 +139,29 @@ class AudioPulseEffect(Effect):
             if key is None:
                 continue
 
+            # Cut off top 2 rows (F-row y=0.5, Num row y=1.75) so they stay clean in your base theme
+            if key.y < 2.2:
+                continue
+
             if i == self.origin_led:
                 # Spacebar spans central columns: average mid-bass/vocal bands (3..8)
                 level = sum(self._bands[3:9]) / 6.0
-                peak = max(self._band_peaks[3:9])
             else:
                 band_idx = max(0, min(15, int(round(key.x - 0.5))))
                 level = self._bands[band_idx]
-                peak = self._band_peaks[band_idx]
 
-            # Row floor & ceiling in [0.0 .. 1.0] across 6 physical rows (y=5.5 bottom .. y=0.5 top)
-            row_idx = max(0.0, min(5.0, (5.5 - key.y)))
-            row_floor = row_idx / 6.0
-            row_span = 1.0 / 6.0
+            # Map lower 4 rows (y=5.5 bottom .. y=2.5 QWERTY) across [0.0 .. 1.0]
+            row_idx = max(0.0, min(3.0, (5.5 - key.y)))
+            row_floor = row_idx / 4.0
+            row_span = 1.0 / 4.0
 
             fill = max(0.0, min(1.0, (level - row_floor) / row_span))
-            if fill > 0.05:
+            if fill > 0.06:
                 col = SPECTRUM_GRADIENT.sample(min(1.0, row_floor + row_span * 0.5))
                 lit = Color(0, 0, 0).lerp(col, fill)
                 buffer[i] = (lit, 1.0)
             else:
-                # Dim unlit keys proportionally to music activity so base theme returns on pause
+                # Dim unlit keys in the EQ zone proportionally so bars stand out cleanly
                 buffer[i] = (Color(0, 0, 0), dim_alpha)
 
     def render(self, layout: KeyboardLayout, buffer: List[Optional[Tuple[Color, float]]]) -> None:

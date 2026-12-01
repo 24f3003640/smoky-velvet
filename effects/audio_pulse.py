@@ -16,6 +16,7 @@ from effects.base import Effect
 # Each entry: (swell_color, note_ripple_color, heartbeat_color, pulse_duration, swell_strength)
 AUDIO_MODES: Dict[str, Tuple[Color, Color, Color, float, float]] = {
     "spectrum": (Color(0, 120, 255), Color(255, 52, 54), Color(255, 16, 130), 0.50, 0.0),
+    "center": (Color(255, 42, 4), Color(255, 16, 4), Color(255, 0, 18), 0.50, 0.0),
     "adaptive": (Color(255, 38, 6), Color(255, 52, 54), Color(255, 52, 30), 0.58, 0.55),
     "pop": (Color(255, 10, 80), Color(0, 85, 255), Color(255, 20, 60), 0.45, 0.55),
     "classical": (Color(255, 42, 8), Color(255, 52, 54), Color(255, 60, 26), 0.78, 0.62),
@@ -89,7 +90,7 @@ class AudioPulseEffect(Effect):
         self._beat_energy = max(0.35, min(1.0, energy))
 
     def update(self, dt: float, current_time: float) -> None:
-        if not self.enabled or self.mode != "spectrum":
+        if not self.enabled or self.mode not in ("spectrum", "center"):
             return
         # CAVA-style: Noise Reduction (integral) + Quadratic Gravity + Monstercat Cascade
         dt_clamped = max(0.001, min(0.1, dt))
@@ -146,6 +147,11 @@ class AudioPulseEffect(Effect):
             if i == self.origin_led:
                 # Spacebar spans central columns: average mid-bass/vocal bands (3..8)
                 level = sum(self._bands[3:9]) / 6.0
+            elif self.mode == "center":
+                # Center-out mirror: Bass at center (x=7.75), Mids -> Treble mirrored symmetrically outward
+                dist_from_center = abs(key.x - 7.75)
+                band_idx = max(0, min(15, int(round((dist_from_center / 7.5) * 15.0))))
+                level = self._bands[band_idx]
             else:
                 band_idx = max(0, min(15, int(round(key.x - 0.5))))
                 level = self._bands[band_idx]
@@ -156,9 +162,11 @@ class AudioPulseEffect(Effect):
             row_span = 1.0 / 5.0
 
             fill = max(0.0, min(1.0, (level - row_floor) / row_span))
-            if fill > 0.06:
+            if fill > 0.04:
+                # LED Gamma Correction (gamma = 2.2) for perceptual brightness smoothness
+                gamma_fill = fill ** 2.2
                 col = SPECTRUM_GRADIENT.sample(min(1.0, row_floor + row_span * 0.5))
-                lit = Color(0, 0, 0).lerp(col, fill)
+                lit = Color(0, 0, 0).lerp(col, gamma_fill)
                 buffer[i] = (lit, 1.0)
             else:
                 # Dim unlit keys in the EQ zone proportionally so bars stand out cleanly
@@ -168,7 +176,7 @@ class AudioPulseEffect(Effect):
         if not self.enabled:
             return
 
-        if self.mode == "spectrum":
+        if self.mode in ("spectrum", "center"):
             self._render_spectrum(layout, buffer)
             return
 

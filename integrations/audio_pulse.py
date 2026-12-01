@@ -254,10 +254,10 @@ class AudioEnergyMonitor:
                 if self.on_spectrum:
                     raw_bands = compute_goertzel_bands(samples, 8000, goertzel_coeffs, hann_window)
                     if self.fixed_gain is not None and self.fixed_gain > 0.0:
-                        # KeyboardVisualizer formula: deterministic nrml_ofst + nrml_scl * i, no runaway AGC
-                        gain_base = 12.0 * self.fixed_gain
+                        # KeyboardVisualizer formula: deterministic nrml_ofst + nrml_scl * i, tuned so F-row is reserved for real peaks
+                        gain_base = 7.5 * self.fixed_gain
                         norm_bands = [
-                            max(0.0, min(1.0, (val * (1.0 + idx * 0.28) * gain_base) ** 0.85))
+                            max(0.0, min(1.0, (val * (1.0 + idx * 0.28) * gain_base) ** 1.15))
                             for idx, val in enumerate(raw_bands)
                         ]
                     else:
@@ -294,10 +294,10 @@ class AudioEnergyMonitor:
                     raw_l = compute_goertzel_bands(left_samples, 8000, stereo_coeffs, hann_window)
                     raw_r = compute_goertzel_bands(right_samples, 8000, stereo_coeffs, hann_window)
                     if self.fixed_gain is not None and self.fixed_gain > 0.0:
-                        gain_base = 12.0 * self.fixed_gain
+                        gain_base = 7.5 * self.fixed_gain
                         def _norm_channel(raw_ch: List[float], peaks: List[float]) -> List[float]:
                             return [
-                                max(0.0, min(1.0, (val * (1.0 + idx * 0.56) * gain_base) ** 0.85))
+                                max(0.0, min(1.0, (val * (1.0 + idx * 0.56) * gain_base) ** 1.15))
                                 for idx, val in enumerate(raw_ch)
                             ]
                     else:

@@ -83,7 +83,12 @@ def main():
 
     # audio-pulse
     pulse_parser = subparsers.add_parser("audio-pulse", help="Toggle PipeWire music beat pulse across keys")
-    pulse_parser.add_argument("state", nargs="?", choices=["on", "off"], help="Enable or disable audio pulse")
+    pulse_parser.add_argument("state", nargs="?", choices=["on", "off", "adaptive", "pop", "classical", "ink"], help="Enable/disable or select genre preset (adaptive, pop, classical, ink)")
+    pulse_parser.add_argument("--mode", choices=["adaptive", "pop", "classical", "ink"], default=None, help="Audio sync color & response preset")
+
+    # theme-sync
+    sync_parser = subparsers.add_parser("theme-sync", help="Sync keyboard colors with Caelestia wallpaper/system theme")
+    sync_parser.add_argument("state", nargs="?", choices=["on", "off"], help="Enable or disable live wallpaper theme sync")
 
     # lock
     lock_parser = subparsers.add_parser("lock", help="Engage/disengage lockscreen ambient breathing mode")
@@ -340,12 +345,30 @@ def main():
 
     if args.command == "audio-pulse":
         payload = {"action": "audio_pulse"}
+        if args.state in ("on", "off"):
+            payload["enabled"] = (args.state == "on")
+        elif args.state in ("adaptive", "pop", "classical", "ink"):
+            payload["mode"] = args.state
+            payload["enabled"] = True
+        if args.mode:
+            payload["mode"] = args.mode
+            payload["enabled"] = True
+        resp = IpcClient.send_command(payload)
+        if resp.get("status") == "ok":
+            state = "Enabled" if resp.get("audio_pulse") else "Disabled"
+            print(f"🎵 PipeWire Music Beat Pulse: {state} (mode: {resp.get('mode', 'adaptive')})")
+        else:
+            print(f"❌ Error: {resp.get('message')}")
+        return
+
+    if args.command == "theme-sync":
+        payload = {"action": "theme_sync"}
         if args.state:
             payload["enabled"] = (args.state == "on")
         resp = IpcClient.send_command(payload)
         if resp.get("status") == "ok":
-            state = "Enabled" if resp.get("audio_pulse") else "Disabled"
-            print(f"🎵 PipeWire Music Beat Pulse: {state}")
+            state = "Enabled" if resp.get("theme_sync") else "Disabled"
+            print(f"🎨 System Wallpaper Theme Sync: {state} (Base: {resp.get('base_color')}, Ripple: {resp.get('ripple_color')})")
         else:
             print(f"❌ Error: {resp.get('message')}")
         return

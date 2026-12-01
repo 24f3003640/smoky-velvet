@@ -1,35 +1,55 @@
 """
 Audio Beat Pulse & Orchestral Swell Effect for URX Core75.
-Combines:
-1. Dynamic Audio Swell: Follows orchestral crescendos, piano phrasing, and volume dynamics.
-2. Melodic Note Striking: Radiates solar white ripples on piano keys, violin accents, or beat onsets.
-3. Spacebar Music Heartbeat: Spacebar breathes continuously in sync with the audio loudness envelope.
-Calibrated for URX Smoky Black casing (0% green contamination).
+Tailored for Pop (snappy beat transients) and Classical (silky crescendo swells & melodic notes).
+Calibrated for URX Smoky Black casing & blue/green-dominant diodes.
 """
 from __future__ import annotations
 import math
 import time
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 from core.color import Color
 from core.layout import KeyboardLayout
 from effects.base import Effect
 
-# High-luminance colors for dark smoky casing:
-# Melodic Note Ripple: Brilliant Solar White (100% luminance, cuts through dark smoke)
-COLOR_MELODIC_NOTE = Color(255, 255, 255)
-# Dynamic Swell Color: Luminous Electric Cyan / Azure (0% green)
-COLOR_SWELL        = Color(0, 220, 255)
-# Spacebar Heartbeat Accent: Radiant Diamond Ice
-COLOR_HEARTBEAT    = Color(220, 245, 255)
+# Curated, URX-calibrated audio visualization presets:
+# Each entry: (swell_color, note_ripple_color, heartbeat_color, pulse_duration, swell_strength)
+AUDIO_MODES: Dict[str, Tuple[Color, Color, Color, float, float]] = {
+    # Balanced for both Pop & Classical: Warm Amber swell + Calibrated White beat/note ripples
+    "adaptive": (Color(255, 38, 6), Color(255, 52, 54), Color(255, 52, 30), 0.58, 0.55),
+    # Pop / Electronic: Vivid Magenta swell + Electric Sapphire punchy beat ripples
+    "pop": (Color(255, 10, 80), Color(0, 85, 255), Color(255, 20, 60), 0.45, 0.55),
+    # Classical / Piano / Strings: Warm Candlelight Gold swell + Soft White melodic ripples
+    "classical": (Color(255, 42, 8), Color(255, 52, 54), Color(255, 60, 26), 0.78, 0.62),
+    # Daytime Ink (pairs with pure_white): Dark ink beat ripples & subtle shadow swell
+    "ink": (Color(0, 0, 0), Color(0, 0, 0), Color(0, 0, 0), 0.60, 0.35),
+}
+
 
 class AudioPulseEffect(Effect):
-    def __init__(self, origin_led: int = 75, pulse_duration: float = 0.60):
+    def __init__(self, origin_led: int = 75, mode: str = "adaptive"):
         self.origin_led = origin_led
-        self.pulse_duration = pulse_duration
         self.enabled = False
+        self.mode = "adaptive"
+        self.swell_color, self.note_color, self.heartbeat_color, self.pulse_duration, self.swell_strength = AUDIO_MODES["adaptive"]
+        self.set_mode(mode)
+
         self._last_beat_time: float = 0.0
         self._beat_energy: float = 0.0
         self._smooth_energy: float = 0.0
+
+    def set_mode(self, mode: str) -> bool:
+        key = mode.lower().strip()
+        if key not in AUDIO_MODES:
+            return False
+        self.mode = key
+        (
+            self.swell_color,
+            self.note_color,
+            self.heartbeat_color,
+            self.pulse_duration,
+            self.swell_strength,
+        ) = AUDIO_MODES[key]
+        return True
 
     def set_energy(self, energy: float) -> None:
         """Called continuously by audio monitor with normalized loudness envelope [0.0, 1.0]."""
@@ -58,28 +78,26 @@ class AudioPulseEffect(Effect):
 
         now = time.monotonic()
 
-        # 1. Orchestral / Piano Volume Swell (Full Matrix Dynamics)
-        # Breathes with crescendo dynamics across all keys
+        # 1. Orchestral / Vocal Volume Swell (Full Matrix Dynamics)
         if self._smooth_energy > 0.05:
-            swell_intensity = self._smooth_energy * 0.60  # Up to 60% vivid overlay
+            swell_intensity = self._smooth_energy * self.swell_strength
             for i in range(layout.led_count):
                 existing = buffer[i]
                 if existing is not None:
                     ex_col, ex_a = existing
-                    buffer[i] = (COLOR_SWELL.blend_alpha(ex_col, ex_a), min(1.0, swell_intensity + ex_a))
+                    buffer[i] = (self.swell_color.blend_alpha(ex_col, ex_a), min(1.0, swell_intensity + ex_a))
                 else:
-                    buffer[i] = (COLOR_SWELL, swell_intensity)
+                    buffer[i] = (self.swell_color, swell_intensity)
 
         # 2. Spacebar Real-Time Audio Heartbeat Indicator (LED 75)
-        # Always illuminates proportionally to current musical loudness
         if self._smooth_energy > 0.02 and self.origin_led < layout.led_count:
             heart_intensity = min(1.0, self._smooth_energy * 0.95 + 0.15)
             existing = buffer[self.origin_led]
             if existing is not None:
                 ex_col, ex_a = existing
-                buffer[self.origin_led] = (COLOR_HEARTBEAT.blend_alpha(ex_col, ex_a), max(ex_a, heart_intensity))
+                buffer[self.origin_led] = (self.heartbeat_color.blend_alpha(ex_col, ex_a), max(ex_a, heart_intensity))
             else:
-                buffer[self.origin_led] = (COLOR_HEARTBEAT, heart_intensity)
+                buffer[self.origin_led] = (self.heartbeat_color, heart_intensity)
 
         # 3. Melodic Note Strike / Beat Transient Ripple (Expanding wave from Spacebar)
         if self._last_beat_time > 0.0:
@@ -98,6 +116,6 @@ class AudioPulseEffect(Effect):
                             existing = buffer[i]
                             if existing is not None:
                                 ex_col, ex_a = existing
-                                buffer[i] = (COLOR_MELODIC_NOTE.blend_alpha(ex_col, ex_a), min(1.0, intensity + ex_a))
+                                buffer[i] = (self.note_color.blend_alpha(ex_col, ex_a), min(1.0, intensity + ex_a))
                             else:
-                                buffer[i] = (COLOR_MELODIC_NOTE, intensity)
+                                buffer[i] = (self.note_color, intensity)

@@ -60,6 +60,26 @@ class Color:
         factor = max(0.0, factor)
         return Color(self.r * factor, self.g * factor, self.b * factor)
 
+    def calibrate_urx(self) -> Color:
+        """
+        Compensate for the URX Core75's strong Green/Blue diodes and smoky-black
+        diffuser so sRGB colors look true-to-eye (white point -> #FF3436).
+        """
+        peak_in = max(self.r, self.g, self.b)
+        if peak_in == 0:
+            return Color(0, 0, 0)
+
+        r_cal = self.r * 1.0
+        g_cal = self.g * (52.0 / 255.0)
+        b_cal = self.b * (54.0 / 255.0)
+
+        peak_cal = max(r_cal, g_cal, b_cal)
+        if peak_cal <= 0.0:
+            return Color(0, 0, 0)
+
+        norm = peak_in / peak_cal
+        return Color(r_cal * norm, g_cal * norm, b_cal * norm)
+
     def __eq__(self, other: object) -> bool:
         if isinstance(other, Color):
             return (self.r, self.g, self.b) == (other.r, other.g, other.b)

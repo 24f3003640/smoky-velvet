@@ -24,6 +24,7 @@ from effects.pomodoro import PomodoroTimerEffect
 from effects.breathing import AmbientBreathingEffect
 from effects.audio_pulse import AudioPulseEffect
 from integrations.audio_pulse import AudioEnergyMonitor
+from integrations.theme_sync import SystemThemeWatcher
 from hardware.adapter import OpenRGBDeviceAdapter
 from input.listener import InputListener
 from integrations.hyprland import HyprlandEventListener
@@ -87,6 +88,8 @@ class LightingEngine:
         )
 
         self.auto_profile_enabled = False
+        self.theme_sync_enabled = False
+        self.theme_watcher = SystemThemeWatcher(on_theme_change=self._on_system_theme_change)
         self.is_locked = False
         self._normal_brightness = self.compositor.global_brightness
 
@@ -301,6 +304,15 @@ class LightingEngine:
     def _on_fullscreen(self, is_fullscreen: bool) -> None:
         logger.debug(f"Hyprland fullscreen state: {is_fullscreen}")
 
+    def _on_system_theme_change(self, base_col: Color, ripple_col: Color, name: str, mode: str) -> None:
+        """Apply wallpaper-derived Caelestia theme colors calibrated for URX Core75."""
+        self.compositor.base_layer.set_all(base_col)
+        self.ripple_manager.base_color = base_col
+        self.ripple_manager.crest_color = ripple_col
+        logger.info(
+            f"System theme synced ('{name}' {mode}): Base={base_col.to_hex()}, Ripple={ripple_col.to_hex()}"
+        )
+
     def _handle_ipc_command(self, req: Dict[str, Any]) -> Dict[str, Any]:
         action = req.get("action")
 
@@ -328,7 +340,9 @@ class LightingEngine:
                     "pomodoro_active": self.pomodoro.is_active,
                     "pomodoro_remaining": self.pomodoro.remaining_minutes_str if self.pomodoro.is_active else None,
                     "auto_profile": self.auto_profile_enabled,
+                    "theme_sync": self.theme_sync_enabled,
                     "audio_pulse": self.audio_pulse.enabled,
+                    "audio_pulse_mode": self.audio_pulse.mode,
                     "locked": self.is_locked,
                     "fps": self.target_fps
                 }
@@ -346,6 +360,9 @@ class LightingEngine:
             name = req.get("name")
             if not name or not self.switch_profile(name):
                 return {"status": "error", "message": f"Profile '{name}' not found."}
+            if self.theme_sync_enabled:
+                self.theme_sync_enabled = False
+                self.theme_watcher.stop()
             return {"status": "ok", "active_profile": name}
 
         elif action in ("set_color", "set_base_color"):
@@ -462,9 +479,14 @@ class LightingEngine:
             return {"status": "ok", "auto_profile": self.auto_profile_enabled}
 
         elif action == "toggle_audio_pulse" or action == "audio_pulse":
+            if "mode" in req:
+                mode_val = str(req["mode"]).lower()
+                if not self.audio_pulse.set_mode(mode_val):
+                    return {"status": "error", "message": f"Unknown audio mode '{mode_val}'."}
+
             if "enabled" in req:
                 self.audio_pulse.enabled = bool(req["enabled"])
-            else:
+            elif "mode" not in req:
                 self.audio_pulse.enabled = not self.audio_pulse.enabled
 
             if self.audio_pulse.enabled and not self.audio_monitor.is_running:
@@ -472,7 +494,29 @@ class LightingEngine:
             elif not self.audio_pulse.enabled and self.audio_monitor.is_running:
                 self.audio_monitor.stop()
 
-            return {"status": "ok", "audio_pulse": self.audio_pulse.enabled}
+            return {
+                "status": "ok",
+                "audio_pulse": self.audio_pulse.enabled,
+                "mode": self.audio_pulse.mode,
+            }
+
+        elif action in ("theme_sync", "toggle_theme_sync"):
+            if "enabled" in req:
+                self.theme_sync_enabled = bool(req["enabled"])
+            else:
+                self.theme_sync_enabled = not self.theme_sync_enabled
+
+            if self.theme_sync_enabled:
+                self.theme_watcher.start()
+            else:
+                self.theme_watcher.stop()
+
+            return {
+                "status": "ok",
+                "theme_sync": self.theme_sync_enabled,
+                "base_color": self.compositor.base_layer.colors[0].to_hex(),
+                "ripple_color": self.ripple_manager.crest_color.to_hex(),
+            }
 
         elif action == "lock":
             state = req.get("state")
@@ -554,6 +598,9 @@ class LightingEngine:
 
         if hasattr(self, "audio_monitor") and self.audio_monitor.is_running:
             self.audio_monitor.stop()
+
+        if hasattr(self, "theme_watcher") and self.theme_watcher.is_running:
+            self.theme_watcher.stop()
 
         self.ipc_server.stop()
 

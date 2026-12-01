@@ -64,6 +64,7 @@ class LightingEngine:
         self.compositor.reactive_layer.add_effect(self.volume_gauge)
 
         self.wpm_gauge = WpmGaugeEffect()
+        self.wpm_gauge.enabled = False
         wpm_theme_file = self.profile_manager.profiles_dir / ".wpm_theme"
         if wpm_theme_file.exists():
             try:

@@ -1,8 +1,8 @@
 {
   "name": "pure_white",
-  "description": "Calibrated Pure White daytime profile. Compensated 5200K daylight underglow calibrated for smoky acrylic case.",
+  "description": "Calibrated Pure White daytime profile. Optically balanced for URX Core75 blue/green diode dominance.",
   "version": 1,
-  "base_color_hex": "#FFDBA4",
+  "base_color_hex": "#FF3A39",
   "brightness": 1.0,
   "reactive_enabled": true,
   "reactive_duration": 0.8,

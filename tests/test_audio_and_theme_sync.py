@@ -49,11 +49,21 @@ class TestAudioAndThemeSync(unittest.TestCase):
         eff = AudioPulseEffect()
         self.assertEqual(eff.mode, "adaptive")
 
-        for mode in ("pop", "classical", "ink", "adaptive"):
+        for mode in ("spectrum", "pop", "classical", "ink", "adaptive"):
             self.assertTrue(eff.set_mode(mode))
             self.assertEqual(eff.mode, mode)
 
         self.assertFalse(eff.set_mode("unknown_genre"))
+
+    def test_goertzel_spectrum_bands(self):
+        import math
+        from integrations.audio_pulse import compute_goertzel_bands
+
+        # Pure 210 Hz tone should peak near band 4 (210 Hz)
+        samples = tuple(int(16000 * math.sin(2 * math.pi * 210 * i / 8000.0)) for i in range(160))
+        bands = compute_goertzel_bands(samples, sample_rate=8000)
+        self.assertEqual(len(bands), 16)
+        self.assertGreater(bands[4], bands[15] * 4.0)
 
     def test_parse_caelestia_scheme_and_watcher(self):
         with tempfile.TemporaryDirectory() as tmpdir:

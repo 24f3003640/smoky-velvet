@@ -11,9 +11,45 @@ import struct
 import subprocess
 import threading
 import time
-from typing import Callable, Optional
+from typing import Callable, List, Optional
 
 logger = logging.getLogger(__name__)
+
+# 16 logarithmically spaced center frequencies (Hz) for 8000Hz sample rate (Bass -> Treble)
+SPECTRUM_FREQS = [
+    65, 85, 115, 155,
+    210, 280, 380, 510,
+    680, 920, 1240, 1660,
+    2200, 2750, 3250, 3750,
+]
+
+
+def compute_goertzel_bands(
+    samples: tuple[int, ...],
+    sample_rate: int = 8000,
+    coeffs: Optional[List[float]] = None,
+) -> List[float]:
+    """Compute 16 normalized frequency band magnitudes using the Goertzel algorithm."""
+    n = len(samples)
+    if n == 0:
+        return [0.0] * len(SPECTRUM_FREQS)
+
+    if coeffs is None:
+        coeffs = [2.0 * math.cos(2.0 * math.pi * f / sample_rate) for f in SPECTRUM_FREQS]
+
+    # Normalize int16 samples to [-1.0, 1.0] once
+    norm_samples = [s / 32768.0 for s in samples]
+    mags: List[float] = []
+    for coeff in coeffs:
+        s_prev = 0.0
+        s_prev2 = 0.0
+        for x in norm_samples:
+            s = x + coeff * s_prev - s_prev2
+            s_prev2 = s_prev
+            s_prev = s
+        power = s_prev2 * s_prev2 + s_prev * s_prev - coeff * s_prev * s_prev2
+        mags.append(math.sqrt(max(0.0, power)) / (n * 0.5))
+    return mags
 
 
 def get_default_monitor_source() -> str:
@@ -37,9 +73,11 @@ class AudioEnergyMonitor:
         self,
         on_beat: Callable[[float], None],
         on_energy: Optional[Callable[[float], None]] = None,
+        on_spectrum: Optional[Callable[[List[float]], None]] = None,
     ):
         self.on_beat = on_beat
         self.on_energy = on_energy
+        self.on_spectrum = on_spectrum
         self._thread: Optional[threading.Thread] = None
         self._process: Optional[subprocess.Popen] = None
         self._stop_event = threading.Event()
@@ -118,6 +156,11 @@ class AudioEnergyMonitor:
         last_accent_time = 0.0
         last_sink_check = time.monotonic()
 
+        # Precompute Goertzel coefficients & adaptive per-band AGC ceiling
+        goertzel_coeffs = [2.0 * math.cos(2.0 * math.pi * f / 8000.0) for f in SPECTRUM_FREQS]
+        band_peaks = [0.02] * len(SPECTRUM_FREQS)
+        smooth_bands = [0.0] * len(SPECTRUM_FREQS)
+
         while not self._stop_event.is_set():
             try:
                 now = time.monotonic()
@@ -151,6 +194,9 @@ class AudioEnergyMonitor:
                     smooth_energy *= 0.85
                     if self.on_energy:
                         self.on_energy(smooth_energy)
+                    if self.on_spectrum:
+                        smooth_bands = [b * 0.80 for b in smooth_bands]
+                        self.on_spectrum(smooth_bands)
                     last_rms = rms
                     continue
 
@@ -164,6 +210,21 @@ class AudioEnergyMonitor:
                 smooth_energy = 0.72 * smooth_energy + 0.28 * instant_loudness
                 if self.on_energy:
                     self.on_energy(smooth_energy)
+
+                # 1b. 16-Band Logarithmic Spectrum EQ (Bass -> Mids -> Treble)
+                if self.on_spectrum:
+                    raw_bands = compute_goertzel_bands(samples, 8000, goertzel_coeffs)
+                    # Slight gentle treble boost (+3dB/oct feel) so vocals & strings match kick drums
+                    for idx, val in enumerate(raw_bands):
+                        weighted = val * (1.0 + idx * 0.14)
+                        band_peaks[idx] = max(band_peaks[idx] * 0.992, weighted, 0.008)
+                        norm_val = min(1.0, (weighted / band_peaks[idx]) ** 0.85)
+                        # Fast attack, smooth musical release
+                        if norm_val > smooth_bands[idx]:
+                            smooth_bands[idx] = 0.35 * smooth_bands[idx] + 0.65 * norm_val
+                        else:
+                            smooth_bands[idx] = 0.78 * smooth_bands[idx] + 0.22 * norm_val
+                    self.on_spectrum(list(smooth_bands))
 
                 # 2. Beat & Melodic Note Strike Detection
                 delta = rms - last_rms

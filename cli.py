@@ -82,9 +82,9 @@ def main():
     auto_parser.add_argument("state", nargs="?", choices=["on", "off"], help="Enable or disable auto-profile")
 
     # audio-pulse
-    pulse_parser = subparsers.add_parser("audio-pulse", help="Toggle PipeWire music beat pulse across keys")
-    pulse_parser.add_argument("state", nargs="?", choices=["on", "off", "adaptive", "pop", "classical", "ink"], help="Enable/disable or select genre preset (adaptive, pop, classical, ink)")
-    pulse_parser.add_argument("--mode", choices=["adaptive", "pop", "classical", "ink"], default=None, help="Audio sync color & response preset")
+    pulse_parser = subparsers.add_parser("audio-pulse", help="Toggle PipeWire music visualizer / beat pulse across keys")
+    pulse_parser.add_argument("state", nargs="?", choices=["on", "off", "spectrum", "adaptive", "pop", "classical", "ink"], help="Enable/disable or select preset (spectrum, adaptive, pop, classical, ink)")
+    pulse_parser.add_argument("--mode", choices=["spectrum", "adaptive", "pop", "classical", "ink"], default=None, help="Audio visualizer preset")
 
     # theme-sync
     sync_parser = subparsers.add_parser("theme-sync", help="Sync keyboard colors with Caelestia wallpaper/system theme")
@@ -347,7 +347,7 @@ def main():
         payload = {"action": "audio_pulse"}
         if args.state in ("on", "off"):
             payload["enabled"] = (args.state == "on")
-        elif args.state in ("adaptive", "pop", "classical", "ink"):
+        elif args.state in ("spectrum", "adaptive", "pop", "classical", "ink"):
             payload["mode"] = args.state
             payload["enabled"] = True
         if args.mode:

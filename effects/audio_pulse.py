@@ -45,6 +45,7 @@ class AudioPulseEffect(Effect):
         self._smooth_energy: float = 0.0
         self._bands: List[float] = [0.0] * 16
         self._target_bands: List[float] = [0.0] * 16
+        self._fall_vel: List[float] = [0.0] * 16
         self._band_peaks: List[float] = [0.0] * 16
 
     def set_mode(self, mode: str) -> bool:
@@ -73,6 +74,7 @@ class AudioPulseEffect(Effect):
         if not self.enabled:
             self._bands = [0.0] * 16
             self._target_bands = [0.0] * 16
+            self._fall_vel = [0.0] * 16
             self._band_peaks = [0.0] * 16
             return
         for idx in range(min(16, len(bands))):
@@ -89,22 +91,35 @@ class AudioPulseEffect(Effect):
     def update(self, dt: float, current_time: float) -> None:
         if not self.enabled or self.mode != "spectrum":
             return
-        # Frame-rate-synced temporal filter (smooth attack & fluid release, zero jitter)
+        # CAVA-style: Noise Reduction (integral) + Quadratic Gravity + Monstercat Cascade
         dt_clamped = max(0.001, min(0.1, dt))
-        attack_alpha = 1.0 - math.exp(-dt_clamped / 0.065)
-        release_alpha = 1.0 - math.exp(-dt_clamped / 0.24)
-        peak_decay = 0.40 * dt_clamped
+        noise_reduction = 0.72
+        gravity_accel = 3.2
 
+        raw_bars = [0.0] * 16
         for idx in range(16):
             target = self._target_bands[idx]
             cur = self._bands[idx]
-            alpha = attack_alpha if target > cur else release_alpha
-            new_val = cur + (target - cur) * alpha
-            self._bands[idx] = new_val
-            if new_val >= self._band_peaks[idx]:
-                self._band_peaks[idx] = new_val
+            # Integral smoothing (CAVA noise_reduction)
+            filtered = cur * noise_reduction + target * (1.0 - noise_reduction)
+
+            if filtered >= cur:
+                raw_bars[idx] = filtered
+                self._fall_vel[idx] = 0.0
             else:
-                self._band_peaks[idx] = max(new_val, self._band_peaks[idx] - peak_decay)
+                self._fall_vel[idx] += gravity_accel * dt_clamped
+                raw_bars[idx] = max(filtered, cur - self._fall_vel[idx] * dt_clamped)
+
+        # Monstercat smoothing: peaks cascade into smooth neighboring slopes
+        for j in range(16):
+            best = raw_bars[j]
+            for i in range(16):
+                if i != j:
+                    skirt = raw_bars[i] / (1.45 ** abs(i - j))
+                    if skirt > best:
+                        best = skirt
+            self._bands[j] = best
+            self._band_peaks[j] = max(best, self._band_peaks[j] - 0.4 * dt_clamped)
 
     def is_finished(self) -> bool:
         return False

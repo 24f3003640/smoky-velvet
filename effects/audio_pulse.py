@@ -247,13 +247,15 @@ class AudioPulseEffect(Effect):
         if activity < 0.03:
             return
 
-        dim_alpha = min(0.92, activity * 2.5)
+        dim_alpha = min(0.58, activity * 1.6)
         grad = self._active_gradient()
 
         for i in range(layout.led_count):
             key = keys.get(i)
             if key is None:
                 continue
+
+            existing = buffer[i]
 
             if self.mode == "stereo":
                 if i == self.origin_led:
@@ -286,9 +288,16 @@ class AudioPulseEffect(Effect):
                 gamma_fill = fill ** 2.2
                 col = grad.sample(min(1.0, row_floor + row_span * 0.5))
                 lit = Color(0, 0, 0).lerp(col, gamma_fill)
+                if existing is not None:
+                    ex_col, ex_a = existing
+                    lit = lit.blend_alpha(ex_col, min(1.0, ex_a * 0.85))
                 buffer[i] = (lit, 1.0)
             else:
-                buffer[i] = (Color(0, 0, 0), dim_alpha)
+                if existing is not None:
+                    ex_col, ex_a = existing
+                    buffer[i] = (ex_col, ex_a)
+                else:
+                    buffer[i] = (Color(0, 0, 0), dim_alpha)
 
     def _render_wave(self, layout: KeyboardLayout, buffer: List[Optional[Tuple[Color, float]]]) -> None:
         """OpenRGB-style AudioSine flowing wave synced to loudness & bass."""

@@ -5,10 +5,10 @@
   "base_color_hex": "#FF3436",
   "brightness": 1.0,
   "reactive_enabled": true,
-  "reactive_duration": 0.8,
+  "reactive_duration": 1.4,
   "reactive_max_radius": 3.5,
   "reactive_wave_thickness": 1.2,
-  "reactive_crest_color_hex": "#00D2FF",
+  "reactive_crest_color_hex": "#000000",
   "custom_key_colors": {},
   "workspace_bindings": {},
   "app_rules": {}

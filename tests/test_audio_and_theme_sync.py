@@ -49,11 +49,16 @@ class TestAudioAndThemeSync(unittest.TestCase):
         eff = AudioPulseEffect()
         self.assertEqual(eff.mode, "adaptive")
 
-        for mode in ("spectrum", "pop", "classical", "ink", "adaptive"):
+        for mode in ("center", "stereo", "spectrum", "wave", "pop", "classical", "ink", "adaptive"):
             self.assertTrue(eff.set_mode(mode))
             self.assertEqual(eff.mode, mode)
 
+        for pal in ("fire", "cyber", "white", "theme"):
+            self.assertTrue(eff.set_palette(pal))
+            self.assertEqual(eff.palette_name, pal)
+
         self.assertFalse(eff.set_mode("unknown_genre"))
+        self.assertFalse(eff.set_palette("unknown_palette"))
 
     def test_goertzel_spectrum_bands(self):
         import math

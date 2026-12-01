@@ -1,7 +1,11 @@
 """
 Audio Visualizer Effects for URX Core75:
-- spectrum: 16-band logarithmic Audio Spectrum / Peak-Meter EQ (Bass -> Mids -> Treble)
+- center: Symmetrical Center-Out Spectrum EQ (Bass at center -> Treble at edges)
+- stereo: True Stereo L/R 8-band Spectrum EQ (Left half = Left speaker, Right half = Right speaker)
+- spectrum: Classic Left-to-Right 16-band Spectrum EQ
+- wave: OpenRGB-style AudioSine flowing wave synced to music energy
 - adaptive / pop / classical / ink: Full-board swell & Spacebar beat ripples
+Palettes: fire, cyber, white, theme
 Calibrated for URX Smoky Black casing & blue/green-dominant diodes.
 """
 from __future__ import annotations
@@ -17,37 +21,62 @@ from effects.base import Effect
 AUDIO_MODES: Dict[str, Tuple[Color, Color, Color, float, float]] = {
     "spectrum": (Color(0, 120, 255), Color(255, 52, 54), Color(255, 16, 130), 0.50, 0.0),
     "center": (Color(255, 42, 4), Color(255, 16, 4), Color(255, 0, 18), 0.50, 0.0),
+    "stereo": (Color(255, 42, 4), Color(255, 16, 4), Color(255, 0, 18), 0.50, 0.0),
+    "wave": (Color(0, 115, 255), Color(255, 16, 130), Color(255, 52, 54), 0.50, 0.0),
     "adaptive": (Color(255, 38, 6), Color(255, 52, 54), Color(255, 52, 30), 0.58, 0.55),
     "pop": (Color(255, 10, 80), Color(0, 85, 255), Color(255, 20, 60), 0.45, 0.55),
     "classical": (Color(255, 42, 8), Color(255, 52, 54), Color(255, 60, 26), 0.78, 0.62),
     "ink": (Color(0, 0, 0), Color(0, 0, 0), Color(0, 0, 0), 0.60, 0.35),
 }
 
-# URX-calibrated vertical gradient for Spectrum EQ bars (Bottom -> Top)
-# Cohesive warm Gold -> Coral -> Crimson palette with zero blue/green washout
-SPECTRUM_GRADIENT = Gradient([
-    (0.00, Color(255, 42, 4)),    # Warm Gold base
-    (0.50, Color(255, 16, 4)),    # Fiery Coral-Orange
-    (1.00, Color(255, 0, 18)),    # Deep Ruby Crimson peak
-])
-SPECTRUM_PEAK_CAP = Color(255, 52, 54)  # Calibrated Optical White peak dot
+# URX-calibrated vertical/wave color palettes
+AUDIO_PALETTES: Dict[str, Gradient] = {
+    "fire": Gradient([
+        (0.00, Color(255, 42, 4)),    # Warm Gold
+        (0.50, Color(255, 16, 4)),    # Fiery Coral-Orange
+        (1.00, Color(255, 0, 18)),    # Deep Ruby Crimson
+    ]),
+    "cyber": Gradient([
+        (0.00, Color(0, 95, 255)),    # Deep Electric Sapphire
+        (0.50, Color(175, 10, 255)),  # Luminous Amethyst
+        (1.00, Color(255, 0, 65)),    # Neon Rose Magenta
+    ]),
+    "white": Gradient([
+        (0.00, Color(180, 36, 38)),   # Soft Daylight White
+        (0.50, Color(255, 52, 54)),   # Calibrated Pure White (#FF3436)
+        (1.00, Color(255, 60, 60)),   # Radiant Peak White
+    ]),
+}
+SPECTRUM_PEAK_CAP = Color(255, 52, 54)
 
 
 class AudioPulseEffect(Effect):
-    def __init__(self, origin_led: int = 75, mode: str = "adaptive"):
+    def __init__(self, origin_led: int = 75, mode: str = "adaptive", palette: str = "fire"):
         self.origin_led = origin_led
         self.enabled = False
         self.mode = "adaptive"
+        self.palette_name = "fire"
+        self._theme_gradient = AUDIO_PALETTES["fire"]
         self.swell_color, self.note_color, self.heartbeat_color, self.pulse_duration, self.swell_strength = AUDIO_MODES["adaptive"]
         self.set_mode(mode)
+        self.set_palette(palette)
 
         self._last_beat_time: float = 0.0
         self._beat_energy: float = 0.0
         self._smooth_energy: float = 0.0
+        self._wave_phase: float = 0.0
+
         self._bands: List[float] = [0.0] * 16
         self._target_bands: List[float] = [0.0] * 16
         self._fall_vel: List[float] = [0.0] * 16
         self._band_peaks: List[float] = [0.0] * 16
+
+        self._stereo_l: List[float] = [0.0] * 8
+        self._stereo_r: List[float] = [0.0] * 8
+        self._target_stereo_l: List[float] = [0.0] * 8
+        self._target_stereo_r: List[float] = [0.0] * 8
+        self._stereo_vel_l: List[float] = [0.0] * 8
+        self._stereo_vel_r: List[float] = [0.0] * 8
 
     def set_mode(self, mode: str) -> bool:
         key = mode.lower().strip()
@@ -62,6 +91,27 @@ class AudioPulseEffect(Effect):
             self.swell_strength,
         ) = AUDIO_MODES[key]
         return True
+
+    def set_palette(self, palette: str) -> bool:
+        key = palette.lower().strip()
+        if key not in ("fire", "cyber", "white", "theme"):
+            return False
+        self.palette_name = key
+        return True
+
+    def update_theme_colors(self, base_col: Color, ripple_col: Color) -> None:
+        """Called when active profile or wallpaper theme changes so 'theme' palette stays synced."""
+        mid = base_col.lerp(ripple_col, 0.5)
+        self._theme_gradient = Gradient([
+            (0.00, base_col),
+            (0.50, mid),
+            (1.00, ripple_col),
+        ])
+
+    def _active_gradient(self) -> Gradient:
+        if self.palette_name == "theme":
+            return self._theme_gradient
+        return AUDIO_PALETTES.get(self.palette_name, AUDIO_PALETTES["fire"])
 
     def set_energy(self, energy: float) -> None:
         """Called continuously by audio monitor with normalized loudness envelope [0.0, 1.0]."""
@@ -81,6 +131,21 @@ class AudioPulseEffect(Effect):
         for idx in range(min(16, len(bands))):
             self._target_bands[idx] = max(0.0, min(1.0, bands[idx]))
 
+    def set_stereo_spectrum(self, left_bands: List[float], right_bands: List[float]) -> None:
+        """Called continuously with 8-band Left and 8-band Right normalized channels."""
+        if not self.enabled:
+            self._stereo_l = [0.0] * 8
+            self._stereo_r = [0.0] * 8
+            self._target_stereo_l = [0.0] * 8
+            self._target_stereo_r = [0.0] * 8
+            self._stereo_vel_l = [0.0] * 8
+            self._stereo_vel_r = [0.0] * 8
+            return
+        for idx in range(min(8, len(left_bands))):
+            self._target_stereo_l[idx] = max(0.0, min(1.0, left_bands[idx]))
+        for idx in range(min(8, len(right_bands))):
+            self._target_stereo_r[idx] = max(0.0, min(1.0, right_bands[idx]))
+
     def trigger_beat(self, energy: float = 1.0, timestamp: Optional[float] = None) -> None:
         """Called on melodic note onsets, staccato strikes, or percussive beats."""
         if not self.enabled:
@@ -89,66 +154,106 @@ class AudioPulseEffect(Effect):
         self._last_beat_time = t
         self._beat_energy = max(0.35, min(1.0, energy))
 
-    def update(self, dt: float, current_time: float) -> None:
-        if not self.enabled or self.mode not in ("spectrum", "center"):
-            return
-        # CAVA-style: Noise Reduction (integral) + Quadratic Gravity + Monstercat Cascade
-        dt_clamped = max(0.001, min(0.1, dt))
+    def _step_cava_channel(
+        self,
+        targets: List[float],
+        current: List[float],
+        vels: List[float],
+        dt: float,
+        skirt_base: float = 1.60,
+    ) -> List[float]:
+        n = len(targets)
         noise_reduction = 0.72
         gravity_accel = 3.2
-
-        raw_bars = [0.0] * 16
-        for idx in range(16):
-            target = self._target_bands[idx]
-            cur = self._bands[idx]
-            # Integral smoothing (CAVA noise_reduction)
-            filtered = cur * noise_reduction + target * (1.0 - noise_reduction)
-
-            if filtered >= cur:
+        raw_bars = [0.0] * n
+        for idx in range(n):
+            filtered = current[idx] * noise_reduction + targets[idx] * (1.0 - noise_reduction)
+            if filtered >= current[idx]:
                 raw_bars[idx] = filtered
-                self._fall_vel[idx] = 0.0
+                vels[idx] = 0.0
             else:
-                self._fall_vel[idx] += gravity_accel * dt_clamped
-                raw_bars[idx] = max(filtered, cur - self._fall_vel[idx] * dt_clamped)
+                vels[idx] += gravity_accel * dt
+                raw_bars[idx] = max(filtered, current[idx] - vels[idx] * dt)
 
-        # Monstercat smoothing: peaks cascade into smooth neighboring slopes (1.60 skirt)
-        for j in range(16):
+        out = [0.0] * n
+        for j in range(n):
             best = raw_bars[j]
-            for i in range(16):
+            for i in range(n):
                 if i != j:
-                    skirt = raw_bars[i] / (1.60 ** abs(i - j))
+                    skirt = raw_bars[i] / (skirt_base ** abs(i - j))
                     if skirt > best:
                         best = skirt
-            self._bands[j] = best
-            self._band_peaks[j] = max(best, self._band_peaks[j] - 0.4 * dt_clamped)
+            out[j] = best
+        return out
+
+    def update(self, dt: float, current_time: float) -> None:
+        if not self.enabled:
+            return
+
+        dt_clamped = max(0.001, min(0.1, dt))
+
+        if self.mode == "wave":
+            # Advance sine wave phase faster when music energy is higher
+            self._wave_phase += dt_clamped * (2.2 + self._smooth_energy * 4.5)
+            return
+
+        if self.mode in ("spectrum", "center"):
+            self._bands = self._step_cava_channel(
+                self._target_bands, self._bands, self._fall_vel, dt_clamped, skirt_base=1.60
+            )
+            for j in range(16):
+                self._band_peaks[j] = max(self._bands[j], self._band_peaks[j] - 0.4 * dt_clamped)
+        elif self.mode == "stereo":
+            self._stereo_l = self._step_cava_channel(
+                self._target_stereo_l, self._stereo_l, self._stereo_vel_l, dt_clamped, skirt_base=1.55
+            )
+            self._stereo_r = self._step_cava_channel(
+                self._target_stereo_r, self._stereo_r, self._stereo_vel_r, dt_clamped, skirt_base=1.55
+            )
 
     def is_finished(self) -> bool:
         return False
 
     def _render_spectrum(self, layout: KeyboardLayout, buffer: List[Optional[Tuple[Color, float]]]) -> None:
-        """Render 16-column Audio Spectrum / Peak-Meter EQ with smooth vertical anti-aliasing."""
+        """Render 16-column Spectrum EQ, Center-Out Mirror EQ, or Stereo L/R EQ."""
         keys = getattr(layout, "keys", None)
         if not keys:
             return
-        # If audio is silent, let the underlying base theme shine through cleanly
-        activity = max(max(self._bands), max(self._band_peaks))
+
+        if self.mode == "stereo":
+            activity = max(max(self._stereo_l), max(self._stereo_r))
+        else:
+            activity = max(max(self._bands), max(self._band_peaks))
+
         if activity < 0.03:
             return
+
         dim_alpha = min(0.92, activity * 2.5)
+        grad = self._active_gradient()
+
         for i in range(layout.led_count):
             key = keys.get(i)
             if key is None:
                 continue
 
-            # Cut off only the top F-row (y=0.5) so it stays clean in your base theme
+            # Keep top F-row clean in user's active base theme
             if key.y < 1.0:
                 continue
 
-            if i == self.origin_led:
-                # Spacebar spans central columns: average mid-bass/vocal bands (3..8)
+            if self.mode == "stereo":
+                if i == self.origin_led:
+                    level = (sum(self._stereo_l[:4]) + sum(self._stereo_r[:4])) / 8.0
+                elif key.x < 7.75:
+                    # Left half: Bass near center -> Treble toward left edge
+                    dist_idx = max(0, min(7, int(round(7.5 - key.x))))
+                    level = self._stereo_l[dist_idx]
+                else:
+                    # Right half: Bass near center -> Treble toward right edge
+                    dist_idx = max(0, min(7, int(round(key.x - 8.0))))
+                    level = self._stereo_r[dist_idx]
+            elif i == self.origin_led:
                 level = sum(self._bands[3:9]) / 6.0
             elif self.mode == "center":
-                # Center-out mirror: Bass at center (x=7.75), Mids -> Treble mirrored symmetrically outward
                 dist_from_center = abs(key.x - 7.75)
                 band_idx = max(0, min(15, int(round((dist_from_center / 7.5) * 15.0))))
                 level = self._bands[band_idx]
@@ -163,21 +268,50 @@ class AudioPulseEffect(Effect):
 
             fill = max(0.0, min(1.0, (level - row_floor) / row_span))
             if fill > 0.04:
-                # LED Gamma Correction (gamma = 2.2) for perceptual brightness smoothness
                 gamma_fill = fill ** 2.2
-                col = SPECTRUM_GRADIENT.sample(min(1.0, row_floor + row_span * 0.5))
+                col = grad.sample(min(1.0, row_floor + row_span * 0.5))
                 lit = Color(0, 0, 0).lerp(col, gamma_fill)
                 buffer[i] = (lit, 1.0)
             else:
-                # Dim unlit keys in the EQ zone proportionally so bars stand out cleanly
+                buffer[i] = (Color(0, 0, 0), dim_alpha)
+
+    def _render_wave(self, layout: KeyboardLayout, buffer: List[Optional[Tuple[Color, float]]]) -> None:
+        """OpenRGB-style AudioSine flowing wave synced to loudness & bass."""
+        keys = getattr(layout, "keys", None)
+        if not keys or self._smooth_energy < 0.025:
+            return
+
+        grad = self._active_gradient()
+        amp = 0.6 + self._smooth_energy * 1.9  # Wave amplitude in key rows
+        center_y = 3.5  # Centered on ASDF row
+        dim_alpha = min(0.88, self._smooth_energy * 2.2)
+
+        for i in range(layout.led_count):
+            key = keys.get(i)
+            if key is None or key.y < 1.0:
+                continue
+
+            wave_y = center_y + math.sin(key.x * 0.48 - self._wave_phase) * amp
+            dist = abs(key.y - wave_y)
+            glow = max(0.0, 1.0 - (dist / 1.35))
+            if glow > 0.04:
+                gamma_glow = (glow ** 2.2) * min(1.0, 0.45 + self._smooth_energy * 0.65)
+                col = grad.sample(min(1.0, max(0.0, (5.5 - key.y) / 4.5)))
+                lit = Color(0, 0, 0).lerp(col, gamma_glow)
+                buffer[i] = (lit, 1.0)
+            else:
                 buffer[i] = (Color(0, 0, 0), dim_alpha)
 
     def render(self, layout: KeyboardLayout, buffer: List[Optional[Tuple[Color, float]]]) -> None:
         if not self.enabled:
             return
 
-        if self.mode in ("spectrum", "center"):
+        if self.mode in ("spectrum", "center", "stereo"):
             self._render_spectrum(layout, buffer)
+            return
+
+        if self.mode == "wave":
+            self._render_wave(layout, buffer)
             return
 
         now = time.monotonic()

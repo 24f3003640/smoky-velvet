@@ -77,10 +77,12 @@ class AudioEnergyMonitor:
         on_beat: Callable[[float], None],
         on_energy: Optional[Callable[[float], None]] = None,
         on_spectrum: Optional[Callable[[List[float]], None]] = None,
+        on_stereo_spectrum: Optional[Callable[[List[float], List[float]], None]] = None,
     ):
         self.on_beat = on_beat
         self.on_energy = on_energy
         self.on_spectrum = on_spectrum
+        self.on_stereo_spectrum = on_stereo_spectrum
         self._thread: Optional[threading.Thread] = None
         self._process: Optional[subprocess.Popen] = None
         self._stop_event = threading.Event()
@@ -123,7 +125,7 @@ class AudioEnergyMonitor:
             "-d",
             source,
             "--rate=8000",
-            "--channels=1",
+            "--channels=2",
             "--format=s16le",
             "--latency-msec=20",
         ]
@@ -134,7 +136,7 @@ class AudioEnergyMonitor:
                 stderr=subprocess.DEVNULL,
                 bufsize=0,
             )
-            logger.info(f"Audio energy monitor streaming from {source} (8kHz, 20ms chunks).")
+            logger.info(f"Audio energy monitor streaming from {source} (8kHz stereo, 20ms chunks).")
             return proc
         except Exception as e:
             logger.warning(f"Failed to launch parec on {source}: {e}")
@@ -147,10 +149,10 @@ class AudioEnergyMonitor:
             self._is_running = False
             return
 
-        # 160 samples = 20ms at 8000Hz (320 bytes)
+        # 160 stereo frames = 20ms at 8000Hz (320 int16 samples = 640 bytes)
         num_samples = 160
-        chunk_size = num_samples * 2
-        fmt = f"<{num_samples}h"
+        chunk_size = num_samples * 4
+        fmt = f"<{num_samples * 2}h"
 
         noise_floor = 0.002
         peak_rms = 0.020
@@ -162,8 +164,11 @@ class AudioEnergyMonitor:
         # Precompute Hann window, Goertzel coefficients & per-band adaptive dB ceilings
         hann_window = [0.5 * (1.0 - math.cos(2.0 * math.pi * i / (num_samples - 1))) for i in range(num_samples)]
         goertzel_coeffs = [2.0 * math.cos(2.0 * math.pi * f / 8000.0) for f in SPECTRUM_FREQS]
+        stereo_coeffs = goertzel_coeffs[::2]  # 8 log-spaced bands for L & R stereo channels
         n_bands = len(SPECTRUM_FREQS)
         band_db_peaks = [-24.0] * n_bands
+        stereo_l_peaks = [-24.0] * 8
+        stereo_r_peaks = [-24.0] * 8
         global_db_peak = -24.0
 
         while not self._stop_event.is_set():
@@ -191,7 +196,10 @@ class AudioEnergyMonitor:
                     time.sleep(0.02)
                     continue
 
-                samples = struct.unpack(fmt, raw_bytes)
+                interleaved = struct.unpack(fmt, raw_bytes)
+                left_samples = interleaved[0::2]
+                right_samples = interleaved[1::2]
+                samples = tuple((l + r) >> 1 for l, r in zip(left_samples, right_samples))
                 rms = math.sqrt(sum(s * s for s in samples) / num_samples) / 32768.0
 
                 # Silence gate: if practically silent, gently decay energy to 0
@@ -200,7 +208,9 @@ class AudioEnergyMonitor:
                     if self.on_energy:
                         self.on_energy(smooth_energy)
                     if self.on_spectrum:
-                        self.on_spectrum([0.0] * len(SPECTRUM_FREQS))
+                        self.on_spectrum([0.0] * n_bands)
+                    if self.on_stereo_spectrum:
+                        self.on_stereo_spectrum([0.0] * 8, [0.0] * 8)
                     last_rms = rms
                     continue
 
@@ -251,6 +261,29 @@ class AudioEnergyMonitor:
                         spatial_bands.append(acc)
 
                     self.on_spectrum(spatial_bands)
+
+                # 1c. Stereo L/R 8-Band Spectrum
+                if self.on_stereo_spectrum:
+                    raw_l = compute_goertzel_bands(left_samples, 8000, stereo_coeffs, hann_window)
+                    raw_r = compute_goertzel_bands(right_samples, 8000, stereo_coeffs, hann_window)
+                    min_st_peak = global_db_peak - 22.0
+                    st_window = 22.0
+
+                    def _norm_channel(raw_ch: List[float], peaks: List[float]) -> List[float]:
+                        out: List[float] = []
+                        for idx, val in enumerate(raw_ch):
+                            db = 20.0 * math.log10(max(1e-6, val))
+                            if db > peaks[idx]:
+                                peaks[idx] = 0.72 * peaks[idx] + 0.28 * db
+                            else:
+                                peaks[idx] = max(min_st_peak, peaks[idx] - 0.04)
+                            out.append(max(0.0, min(1.0, (db - (peaks[idx] - st_window)) / st_window)))
+                        return out
+
+                    self.on_stereo_spectrum(
+                        _norm_channel(raw_l, stereo_l_peaks),
+                        _norm_channel(raw_r, stereo_r_peaks),
+                    )
 
                 # 2. Beat & Melodic Note Strike Detection
                 delta = rms - last_rms

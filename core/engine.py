@@ -86,6 +86,7 @@ class LightingEngine:
             on_beat=self.audio_pulse.trigger_beat,
             on_energy=self.audio_pulse.set_energy,
             on_spectrum=self.audio_pulse.set_spectrum,
+            on_stereo_spectrum=self.audio_pulse.set_stereo_spectrum,
         )
 
         self.auto_profile_enabled = False
@@ -143,6 +144,8 @@ class LightingEngine:
                     pass
 
         self.profile_manager.set_active(profile.name)
+        if hasattr(self, "audio_pulse"):
+            self.audio_pulse.update_theme_colors(profile.base_color, profile.reactive_crest_color)
         logger.info(f"Applied profile: '{profile.name}' (Base: {profile.base_color_hex}, Brightness: {profile.brightness})")
 
     def switch_profile(self, name: str) -> bool:
@@ -310,6 +313,7 @@ class LightingEngine:
         self.compositor.base_layer.set_all(base_col)
         self.ripple_manager.base_color = base_col
         self.ripple_manager.crest_color = ripple_col
+        self.audio_pulse.update_theme_colors(base_col, ripple_col)
         logger.info(
             f"System theme synced ('{name}' {mode}): Base={base_col.to_hex()}, Ripple={ripple_col.to_hex()}"
         )
@@ -485,9 +489,14 @@ class LightingEngine:
                 if not self.audio_pulse.set_mode(mode_val):
                     return {"status": "error", "message": f"Unknown audio mode '{mode_val}'."}
 
+            if "palette" in req:
+                pal_val = str(req["palette"]).lower()
+                if not self.audio_pulse.set_palette(pal_val):
+                    return {"status": "error", "message": f"Unknown audio palette '{pal_val}'."}
+
             if "enabled" in req:
                 self.audio_pulse.enabled = bool(req["enabled"])
-            elif "mode" not in req:
+            elif "mode" not in req and "palette" not in req:
                 self.audio_pulse.enabled = not self.audio_pulse.enabled
 
             if self.audio_pulse.enabled and not self.audio_monitor.is_running:
@@ -499,6 +508,7 @@ class LightingEngine:
                 "status": "ok",
                 "audio_pulse": self.audio_pulse.enabled,
                 "mode": self.audio_pulse.mode,
+                "palette": self.audio_pulse.palette_name,
             }
 
         elif action in ("theme_sync", "toggle_theme_sync"):

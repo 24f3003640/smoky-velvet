@@ -159,10 +159,12 @@ class AudioEnergyMonitor:
         last_accent_time = 0.0
         last_sink_check = time.monotonic()
 
-        # Precompute Hann window, Goertzel coefficients & adaptive dB ceiling
+        # Precompute Hann window, Goertzel coefficients & per-band adaptive dB ceilings
         hann_window = [0.5 * (1.0 - math.cos(2.0 * math.pi * i / (num_samples - 1))) for i in range(num_samples)]
         goertzel_coeffs = [2.0 * math.cos(2.0 * math.pi * f / 8000.0) for f in SPECTRUM_FREQS]
-        global_db_peak = -28.0
+        n_bands = len(SPECTRUM_FREQS)
+        band_db_peaks = [-24.0] * n_bands
+        global_db_peak = -24.0
 
         while not self._stop_event.is_set():
             try:
@@ -213,37 +215,38 @@ class AudioEnergyMonitor:
                 if self.on_energy:
                     self.on_energy(smooth_energy)
 
-                # 1b. 16-Band Logarithmic dB Spectrum + Spatial Wave Smoothing (SignalRGB/OpenRGB style)
+                # 1b. 16-Band Logarithmic dB Spectrum + Per-Band Bounded AGC + Spatial Smoothing
                 if self.on_spectrum:
                     raw_bands = compute_goertzel_bands(samples, 8000, goertzel_coeffs, hann_window)
-                    # Convert to dB with gentle high-frequency tilt (+1.2 dB/band)
-                    band_dbs = [
-                        20.0 * math.log10(max(1e-6, val)) + idx * 1.15
-                        for idx, val in enumerate(raw_bands)
-                    ]
+                    band_dbs = [20.0 * math.log10(max(1e-6, val)) for val in raw_bands]
+
                     frame_peak_db = max(band_dbs)
-                    # Adaptive dB ceiling tracks song loudness smoothly
                     if frame_peak_db > global_db_peak:
                         global_db_peak = 0.7 * global_db_peak + 0.3 * frame_peak_db
                     else:
-                        global_db_peak = max(-42.0, global_db_peak - 0.08)
+                        global_db_peak = max(-45.0, global_db_peak - 0.06)
 
-                    # Map 34 dB dynamic window [peak - 34, peak] -> [0.0, 1.0]
-                    db_range = 34.0
-                    db_floor = global_db_peak - db_range
-                    norm_bands = [
-                        max(0.0, min(1.0, (db - db_floor) / db_range))
-                        for db in band_dbs
-                    ]
+                    # Each band tracks its own peak, bounded within 22 dB of global peak so silence isn't amplified
+                    min_allowed_peak = global_db_peak - 22.0
+                    db_window = 18.0
+                    norm_bands: List[float] = []
+                    for idx, db in enumerate(band_dbs):
+                        if db > band_db_peaks[idx]:
+                            band_db_peaks[idx] = 0.65 * band_db_peaks[idx] + 0.35 * db
+                        else:
+                            band_db_peaks[idx] = max(min_allowed_peak, band_db_peaks[idx] - 0.05)
 
-                    # Spatial 3-tap low-pass smoothing across adjacent bins (creates fluid wave)
-                    n_b = len(norm_bands)
+                        floor_db = band_db_peaks[idx] - db_window
+                        val = max(0.0, min(1.0, (db - floor_db) / db_window))
+                        norm_bands.append(val)
+
+                    # Spatial 3-tap smoothing across adjacent columns
                     spatial_bands: List[float] = []
-                    for idx in range(n_b):
+                    for idx in range(n_bands):
                         left = norm_bands[idx - 1] if idx > 0 else norm_bands[idx]
                         center = norm_bands[idx]
-                        right = norm_bands[idx + 1] if idx < n_b - 1 else norm_bands[idx]
-                        spatial_bands.append(0.22 * left + 0.56 * center + 0.22 * right)
+                        right = norm_bands[idx + 1] if idx < n_bands - 1 else norm_bands[idx]
+                        spatial_bands.append(0.20 * left + 0.60 * center + 0.20 * right)
 
                     self.on_spectrum(spatial_bands)
 

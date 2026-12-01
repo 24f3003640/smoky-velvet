@@ -23,12 +23,11 @@ AUDIO_MODES: Dict[str, Tuple[Color, Color, Color, float, float]] = {
 }
 
 # URX-calibrated vertical gradient for Spectrum EQ bars (Bottom -> Top)
-# Low Blue channel above row 1 so Gold, Orange & Crimson stay vivid instead of washing out blue
+# Cohesive warm Gold -> Coral -> Crimson palette with zero blue/green washout
 SPECTRUM_GRADIENT = Gradient([
-    (0.00, Color(0, 140, 120)),   # Deep Emerald-Teal base
-    (0.35, Color(255, 42, 0)),    # Pure Warm Gold (zero blue)
-    (0.68, Color(255, 16, 0)),    # Fiery Amber-Orange
-    (1.00, Color(255, 0, 12)),    # Deep Ruby Crimson peak
+    (0.00, Color(255, 42, 4)),    # Warm Gold base
+    (0.50, Color(255, 16, 4)),    # Fiery Coral-Orange
+    (1.00, Color(255, 0, 18)),    # Deep Ruby Crimson peak
 ])
 SPECTRUM_PEAK_CAP = Color(255, 52, 54)  # Calibrated Optical White peak dot
 
@@ -115,6 +114,11 @@ class AudioPulseEffect(Effect):
         keys = getattr(layout, "keys", None)
         if not keys:
             return
+        # If audio is silent, let the underlying base theme shine through cleanly
+        activity = max(max(self._bands), max(self._band_peaks))
+        if activity < 0.03:
+            return
+        dim_alpha = min(0.92, activity * 2.5)
         for i in range(layout.led_count):
             key = keys.get(i)
             if key is None:
@@ -137,14 +141,13 @@ class AudioPulseEffect(Effect):
             fill = max(0.0, min(1.0, (level - row_floor) / row_span))
             if fill > 0.05:
                 col = SPECTRUM_GRADIENT.sample(min(1.0, row_floor + row_span * 0.5))
-                # Blend smoothly from dark trough to full bar color for silky sub-row motion
                 lit = Color(0, 0, 0).lerp(col, fill)
-                buffer[i] = (lit, 0.96)
-            elif peak > 0.16 and row_floor <= peak < (row_floor + row_span):
-                buffer[i] = (SPECTRUM_PEAK_CAP, 0.92)
+                buffer[i] = (lit, 1.0)
+            elif peak > 0.20 and (peak - level) > 0.12 and row_floor <= peak < (row_floor + row_span):
+                buffer[i] = (SPECTRUM_PEAK_CAP, 1.0)
             else:
-                # Dim unlit keys above the bars so the EQ columns pop cleanly
-                buffer[i] = (Color(0, 0, 0), 0.90)
+                # Dim unlit keys proportionally to music activity so base theme returns on pause
+                buffer[i] = (Color(0, 0, 0), dim_alpha)
 
     def render(self, layout: KeyboardLayout, buffer: List[Optional[Tuple[Color, float]]]) -> None:
         if not self.enabled:

@@ -110,12 +110,12 @@ class AudioPulseEffect(Effect):
                 self._fall_vel[idx] += gravity_accel * dt_clamped
                 raw_bars[idx] = max(filtered, cur - self._fall_vel[idx] * dt_clamped)
 
-        # Monstercat smoothing: peaks cascade into smooth neighboring slopes (tighter 1.85 skirt)
+        # Monstercat smoothing: peaks cascade into smooth neighboring slopes (1.60 skirt)
         for j in range(16):
             best = raw_bars[j]
             for i in range(16):
                 if i != j:
-                    skirt = raw_bars[i] / (1.85 ** abs(i - j))
+                    skirt = raw_bars[i] / (1.60 ** abs(i - j))
                     if skirt > best:
                         best = skirt
             self._bands[j] = best
@@ -139,8 +139,8 @@ class AudioPulseEffect(Effect):
             if key is None:
                 continue
 
-            # Cut off top 2 rows (F-row y=0.5, Num row y=1.75) so they stay clean in your base theme
-            if key.y < 2.2:
+            # Cut off only the top F-row (y=0.5) so it stays clean in your base theme
+            if key.y < 1.0:
                 continue
 
             if i == self.origin_led:
@@ -150,10 +150,10 @@ class AudioPulseEffect(Effect):
                 band_idx = max(0, min(15, int(round(key.x - 0.5))))
                 level = self._bands[band_idx]
 
-            # Map lower 4 rows (y=5.5 bottom .. y=2.5 QWERTY) across [0.0 .. 1.0]
-            row_idx = max(0.0, min(3.0, (5.5 - key.y)))
-            row_floor = row_idx / 4.0
-            row_span = 1.0 / 4.0
+            # Map lower 5 rows (y=5.5 Bottom .. y=1.75 Num row) across [0.0 .. 1.0]
+            row_idx = max(0.0, min(4.0, (5.5 - key.y) / 0.9375))
+            row_floor = row_idx / 5.0
+            row_span = 1.0 / 5.0
 
             fill = max(0.0, min(1.0, (level - row_floor) / row_span))
             if fill > 0.06:

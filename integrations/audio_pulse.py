@@ -226,20 +226,19 @@ class AudioEnergyMonitor:
                     else:
                         global_db_peak = max(-45.0, global_db_peak - 0.06)
 
-                    # Each band tracks its own peak, bounded within 18 dB of global peak
-                    min_allowed_peak = global_db_peak - 18.0
-                    db_window = 16.0
+                    # Each band tracks its own peak, bounded within 20 dB of global peak
+                    min_allowed_peak = global_db_peak - 20.0
+                    db_window = 22.0
                     norm_bands: List[float] = []
                     for idx, db in enumerate(band_dbs):
                         if db > band_db_peaks[idx]:
-                            band_db_peaks[idx] = 0.70 * band_db_peaks[idx] + 0.30 * db
+                            band_db_peaks[idx] = 0.72 * band_db_peaks[idx] + 0.28 * db
                         else:
-                            band_db_peaks[idx] = max(min_allowed_peak, band_db_peaks[idx] - 0.05)
+                            band_db_peaks[idx] = max(min_allowed_peak, band_db_peaks[idx] - 0.04)
 
                         floor_db = band_db_peaks[idx] - db_window
                         val = max(0.0, min(1.0, (db - floor_db) / db_window))
-                        # Power curve (>1) keeps quiet energy low so peaks stand out cleanly
-                        norm_bands.append(val ** 1.35)
+                        norm_bands.append(val)
 
                     # 5-tap spatial smoothing across columns for a clean, cohesive wave
                     spatial_bands: List[float] = []

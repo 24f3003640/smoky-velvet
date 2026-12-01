@@ -255,10 +255,6 @@ class AudioPulseEffect(Effect):
             if key is None:
                 continue
 
-            # Keep top F-row clean in user's active base theme
-            if key.y < 1.0:
-                continue
-
             if self.mode == "stereo":
                 if i == self.origin_led:
                     level = (sum(self._stereo_l[:4]) + sum(self._stereo_r[:4])) / 8.0
@@ -280,10 +276,10 @@ class AudioPulseEffect(Effect):
                 band_idx = max(0, min(15, int(round(key.x - 0.5))))
                 level = self._bands[band_idx]
 
-            # Map lower 5 rows (y=5.5 Bottom .. y=1.75 Num row) across [0.0 .. 1.0]
-            row_idx = max(0.0, min(4.0, (5.5 - key.y) / 0.9375))
-            row_floor = row_idx / 5.0
-            row_span = 1.0 / 5.0
+            # Map all 6 rows (y=5.5 Bottom .. y=0.5 F-row) across [0.0 .. 1.0]
+            row_idx = max(0.0, min(5.0, 5.5 - key.y))
+            row_floor = row_idx / 6.0
+            row_span = 1.0 / 6.0
 
             fill = max(0.0, min(1.0, (level - row_floor) / row_span))
             if fill > 0.04:
@@ -301,13 +297,13 @@ class AudioPulseEffect(Effect):
             return
 
         grad = self._active_gradient()
-        amp = 0.6 + self._smooth_energy * 1.9  # Wave amplitude in key rows
-        center_y = 3.5  # Centered on ASDF row
+        amp = 0.6 + self._smooth_energy * 2.1  # Wave amplitude in key rows
+        center_y = 3.0  # Centered vertically across all 6 rows
         dim_alpha = min(0.88, self._smooth_energy * 2.2)
 
         for i in range(layout.led_count):
             key = keys.get(i)
-            if key is None or key.y < 1.0:
+            if key is None:
                 continue
 
             wave_y = center_y + math.sin(key.x * 0.48 - self._wave_phase) * amp
@@ -315,7 +311,7 @@ class AudioPulseEffect(Effect):
             glow = max(0.0, 1.0 - (dist / 1.35))
             if glow > 0.04:
                 gamma_glow = (glow ** 2.2) * min(1.0, 0.45 + self._smooth_energy * 0.65)
-                col = grad.sample(min(1.0, max(0.0, (5.5 - key.y) / 4.5)))
+                col = grad.sample(min(1.0, max(0.0, (5.5 - key.y) / 5.0)))
                 lit = Color(0, 0, 0).lerp(col, gamma_glow)
                 buffer[i] = (lit, 1.0)
             else:

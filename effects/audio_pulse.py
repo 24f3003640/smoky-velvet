@@ -45,6 +45,7 @@ class AudioPulseEffect(Effect):
         self._beat_energy: float = 0.0
         self._smooth_energy: float = 0.0
         self._bands: List[float] = [0.0] * 16
+        self._target_bands: List[float] = [0.0] * 16
         self._band_peaks: List[float] = [0.0] * 16
 
     def set_mode(self, mode: str) -> bool:
@@ -72,13 +73,11 @@ class AudioPulseEffect(Effect):
         """Called continuously with 16 normalized frequency bands [0.0, 1.0]."""
         if not self.enabled:
             self._bands = [0.0] * 16
+            self._target_bands = [0.0] * 16
             self._band_peaks = [0.0] * 16
             return
         for idx in range(min(16, len(bands))):
-            val = max(0.0, min(1.0, bands[idx]))
-            self._bands[idx] = val
-            if val >= self._band_peaks[idx]:
-                self._band_peaks[idx] = val
+            self._target_bands[idx] = max(0.0, min(1.0, bands[idx]))
 
     def trigger_beat(self, energy: float = 1.0, timestamp: Optional[float] = None) -> None:
         """Called on melodic note onsets, staccato strikes, or percussive beats."""
@@ -91,11 +90,22 @@ class AudioPulseEffect(Effect):
     def update(self, dt: float, current_time: float) -> None:
         if not self.enabled or self.mode != "spectrum":
             return
-        # Smooth gravity falloff for floating peak-hold caps
-        decay = 0.55 * dt
+        # Frame-rate-synced temporal filter constant (fast attack, silky exponential release)
+        dt_clamped = max(0.001, min(0.1, dt))
+        attack_alpha = 1.0 - math.exp(-dt_clamped / 0.032)
+        release_alpha = 1.0 - math.exp(-dt_clamped / 0.13)
+        peak_decay = 0.48 * dt_clamped
+
         for idx in range(16):
-            if self._band_peaks[idx] > self._bands[idx]:
-                self._band_peaks[idx] = max(self._bands[idx], self._band_peaks[idx] - decay)
+            target = self._target_bands[idx]
+            cur = self._bands[idx]
+            alpha = attack_alpha if target > cur else release_alpha
+            new_val = cur + (target - cur) * alpha
+            self._bands[idx] = new_val
+            if new_val >= self._band_peaks[idx]:
+                self._band_peaks[idx] = new_val
+            else:
+                self._band_peaks[idx] = max(new_val, self._band_peaks[idx] - peak_decay)
 
     def is_finished(self) -> bool:
         return False

@@ -159,11 +159,10 @@ class AudioEnergyMonitor:
         last_accent_time = 0.0
         last_sink_check = time.monotonic()
 
-        # Precompute Hann window, Goertzel coefficients & shared global spectrum ceiling
+        # Precompute Hann window, Goertzel coefficients & adaptive dB ceiling
         hann_window = [0.5 * (1.0 - math.cos(2.0 * math.pi * i / (num_samples - 1))) for i in range(num_samples)]
         goertzel_coeffs = [2.0 * math.cos(2.0 * math.pi * f / 8000.0) for f in SPECTRUM_FREQS]
-        global_spec_peak = 0.025
-        smooth_bands = [0.0] * len(SPECTRUM_FREQS)
+        global_db_peak = -28.0
 
         while not self._stop_event.is_set():
             try:
@@ -199,8 +198,7 @@ class AudioEnergyMonitor:
                     if self.on_energy:
                         self.on_energy(smooth_energy)
                     if self.on_spectrum:
-                        smooth_bands = [b * 0.80 for b in smooth_bands]
-                        self.on_spectrum(smooth_bands)
+                        self.on_spectrum([0.0] * len(SPECTRUM_FREQS))
                     last_rms = rms
                     continue
 
@@ -215,21 +213,39 @@ class AudioEnergyMonitor:
                 if self.on_energy:
                     self.on_energy(smooth_energy)
 
-                # 1b. 16-Band Logarithmic Spectrum EQ (Shared global AGC preserves real musical shape)
+                # 1b. 16-Band Logarithmic dB Spectrum + Spatial Wave Smoothing (SignalRGB/OpenRGB style)
                 if self.on_spectrum:
                     raw_bands = compute_goertzel_bands(samples, 8000, goertzel_coeffs, hann_window)
-                    # Gentle perceptual treble compensation (+3dB/oct) without boosting noise floor
-                    weighted_bands = [val * (1.0 + idx * 0.16) for idx, val in enumerate(raw_bands)]
-                    frame_max = max(weighted_bands)
-                    global_spec_peak = max(global_spec_peak * 0.994, frame_max, 0.015)
+                    # Convert to dB with gentle high-frequency tilt (+1.2 dB/band)
+                    band_dbs = [
+                        20.0 * math.log10(max(1e-6, val)) + idx * 1.15
+                        for idx, val in enumerate(raw_bands)
+                    ]
+                    frame_peak_db = max(band_dbs)
+                    # Adaptive dB ceiling tracks song loudness smoothly
+                    if frame_peak_db > global_db_peak:
+                        global_db_peak = 0.7 * global_db_peak + 0.3 * frame_peak_db
+                    else:
+                        global_db_peak = max(-42.0, global_db_peak - 0.08)
 
-                    for idx, w in enumerate(weighted_bands):
-                        norm_val = min(1.0, max(0.0, (w / global_spec_peak) ** 0.72))
-                        if norm_val > smooth_bands[idx]:
-                            smooth_bands[idx] = 0.25 * smooth_bands[idx] + 0.75 * norm_val
-                        else:
-                            smooth_bands[idx] = 0.72 * smooth_bands[idx] + 0.28 * norm_val
-                    self.on_spectrum(list(smooth_bands))
+                    # Map 34 dB dynamic window [peak - 34, peak] -> [0.0, 1.0]
+                    db_range = 34.0
+                    db_floor = global_db_peak - db_range
+                    norm_bands = [
+                        max(0.0, min(1.0, (db - db_floor) / db_range))
+                        for db in band_dbs
+                    ]
+
+                    # Spatial 3-tap low-pass smoothing across adjacent bins (creates fluid wave)
+                    n_b = len(norm_bands)
+                    spatial_bands: List[float] = []
+                    for idx in range(n_b):
+                        left = norm_bands[idx - 1] if idx > 0 else norm_bands[idx]
+                        center = norm_bands[idx]
+                        right = norm_bands[idx + 1] if idx < n_b - 1 else norm_bands[idx]
+                        spatial_bands.append(0.22 * left + 0.56 * center + 0.22 * right)
+
+                    self.on_spectrum(spatial_bands)
 
                 # 2. Beat & Melodic Note Strike Detection
                 delta = rms - last_rms

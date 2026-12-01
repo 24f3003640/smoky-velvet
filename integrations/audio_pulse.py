@@ -5,13 +5,14 @@ Resolves the active PipeWire sink via `pactl get-default-sink` and streams its
 Adaptive dynamic range auto-calibrates to Pop, Classical, Jazz, and Ambient.
 """
 from __future__ import annotations
+from collections import deque
 import logging
 import math
 import struct
 import subprocess
 import threading
 import time
-from typing import Callable, List, Optional
+from typing import Callable, Deque, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +90,7 @@ class AudioEnergyMonitor:
         self._process: Optional[subprocess.Popen] = None
         self._stop_event = threading.Event()
         self._is_running = False
+        self.delay_ms_override: Optional[int] = None  # None = auto (160ms on Bluetooth, 0ms wired)
 
     @property
     def is_running(self) -> bool:
@@ -181,6 +183,10 @@ class AudioEnergyMonitor:
         last_genre_check = time.monotonic()
         current_genre_palette = "fire"
 
+        # Latency compensation ring buffer (20ms per chunk)
+        # Auto-applies ~160ms delay on Bluetooth A2DP sinks (e.g. LDAC) to match acoustic arrival
+        delay_queue: Deque[Tuple[float, Optional[List[float]], Optional[Tuple[List[float], List[float]]], bool, float]] = deque()
+
         while not self._stop_event.is_set():
             try:
                 now = time.monotonic()
@@ -239,8 +245,9 @@ class AudioEnergyMonitor:
                 # 1. Continuous Loudness Envelope (Orchestral / Vocal Swell)
                 instant_loudness = max(0.0, min(1.0, (rms - noise_floor) / dynamic_range))
                 smooth_energy = 0.72 * smooth_energy + 0.28 * instant_loudness
-                if self.on_energy:
-                    self.on_energy(smooth_energy)
+
+                spec_payload: Optional[List[float]] = None
+                stereo_payload: Optional[Tuple[List[float], List[float]]] = None
 
                 # 1b. 16-Band Logarithmic dB Spectrum (Shared global ceiling preserves real audio shape)
                 if self.on_spectrum:
@@ -275,7 +282,7 @@ class AudioEnergyMonitor:
                             acc += norm_bands[j] * w
                         spatial_bands.append(acc)
 
-                    self.on_spectrum(spatial_bands)
+                    spec_payload = spatial_bands
 
                 # 1c. Stereo L/R 8-Band Spectrum
                 if self.on_stereo_spectrum:
@@ -295,7 +302,7 @@ class AudioEnergyMonitor:
                             out.append(max(0.0, min(1.0, (db - (peaks[idx] - st_window)) / st_window)))
                         return out
 
-                    self.on_stereo_spectrum(
+                    stereo_payload = (
                         _norm_channel(raw_l, stereo_l_peaks),
                         _norm_channel(raw_r, stereo_r_peaks),
                     )
@@ -305,11 +312,32 @@ class AudioEnergyMonitor:
                 last_rms = rms
 
                 beat_fired = False
+                accent_intensity = 0.0
                 if delta > (dynamic_range * 0.14) and (now - last_accent_time) > 0.13:
                     accent_intensity = min(1.0, (delta / dynamic_range) * 2.4 + 0.35)
-                    self.on_beat(accent_intensity)
                     last_accent_time = now
                     beat_fired = True
+
+                # Emit through latency-compensation queue
+                effective_delay_ms = (
+                    self.delay_ms_override
+                    if self.delay_ms_override is not None
+                    else (160 if "bluez_output" in current_source else 0)
+                )
+                target_chunks = max(1, (effective_delay_ms // 20) + 1)
+                delay_queue.append((smooth_energy, spec_payload, stereo_payload, beat_fired, accent_intensity))
+                while len(delay_queue) > target_chunks + 4:
+                    delay_queue.popleft()
+                if len(delay_queue) >= target_chunks:
+                    d_energy, d_spec, d_stereo, d_beat, d_acc = delay_queue.popleft()
+                    if self.on_energy:
+                        self.on_energy(d_energy)
+                    if d_spec is not None and self.on_spectrum:
+                        self.on_spectrum(d_spec)
+                    if d_stereo is not None and self.on_stereo_spectrum:
+                        self.on_stereo_spectrum(d_stereo[0], d_stereo[1])
+                    if d_beat:
+                        self.on_beat(d_acc)
 
                 # 3. Spectral Genre Classifier (updates smoothly every ~2s)
                 if self.on_genre_hint and self.on_spectrum:

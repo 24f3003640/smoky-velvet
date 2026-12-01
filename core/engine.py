@@ -498,9 +498,13 @@ class LightingEngine:
                 if not self.audio_pulse.set_palette(pal_val):
                     return {"status": "error", "message": f"Unknown audio palette '{pal_val}'."}
 
+            if "delay_ms" in req:
+                val = req["delay_ms"]
+                self.audio_monitor.delay_ms_override = None if val is None else max(0, min(600, int(val)))
+
             if "enabled" in req:
                 self.audio_pulse.enabled = bool(req["enabled"])
-            elif "mode" not in req and "palette" not in req:
+            elif "mode" not in req and "palette" not in req and "delay_ms" not in req:
                 self.audio_pulse.enabled = not self.audio_pulse.enabled
 
             if self.audio_pulse.enabled and not self.audio_monitor.is_running:

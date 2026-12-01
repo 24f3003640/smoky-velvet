@@ -87,6 +87,7 @@ def main():
     pulse_parser.add_argument("--mode", choices=["center", "stereo", "spectrum", "wave", "adaptive", "pop", "classical", "ink"], default=None, help="Audio visualizer preset")
     pulse_parser.add_argument("--palette", choices=["auto", "fire", "cyber", "aurora", "white", "theme"], default=None, help="Audio visualizer color palette (auto = genre-adaptive, fire, cyber, aurora, white, theme)")
     pulse_parser.add_argument("--delay", type=int, default=None, help="Latency compensation delay in ms (default: auto 160ms on Bluetooth, 0ms wired)")
+    pulse_parser.add_argument("--gain", type=float, default=None, help="Fixed KeyboardVisualizer-style amplitude gain (e.g. 1.0, 1.5, or 0 for auto AGC)")
 
     # theme-sync
     sync_parser = subparsers.add_parser("theme-sync", help="Sync keyboard colors with Caelestia wallpaper/system theme")
@@ -367,6 +368,9 @@ def main():
             payload["enabled"] = True
         if args.delay is not None:
             payload["delay_ms"] = args.delay
+            payload["enabled"] = True
+        if args.gain is not None:
+            payload["gain"] = args.gain
             payload["enabled"] = True
         resp = IpcClient.send_command(payload)
         if resp.get("status") == "ok":

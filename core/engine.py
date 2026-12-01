@@ -502,9 +502,13 @@ class LightingEngine:
                 val = req["delay_ms"]
                 self.audio_monitor.delay_ms_override = None if val is None else max(0, min(600, int(val)))
 
+            if "gain" in req:
+                g = float(req["gain"])
+                self.audio_monitor.fixed_gain = None if g <= 0.0 else max(0.1, min(10.0, g))
+
             if "enabled" in req:
                 self.audio_pulse.enabled = bool(req["enabled"])
-            elif "mode" not in req and "palette" not in req and "delay_ms" not in req:
+            elif "mode" not in req and "palette" not in req and "delay_ms" not in req and "gain" not in req:
                 self.audio_pulse.enabled = not self.audio_pulse.enabled
 
             if self.audio_pulse.enabled and not self.audio_monitor.is_running:

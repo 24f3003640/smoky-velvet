@@ -91,6 +91,7 @@ class AudioEnergyMonitor:
         self._stop_event = threading.Event()
         self._is_running = False
         self.delay_ms_override: Optional[int] = None  # None = auto (160ms on Bluetooth, 0ms wired)
+        self.fixed_gain: Optional[float] = 1.0  # Fixed KeyboardVisualizer-style gain (None/0 = auto AGC)
 
     @property
     def is_running(self) -> bool:
@@ -249,28 +250,32 @@ class AudioEnergyMonitor:
                 spec_payload: Optional[List[float]] = None
                 stereo_payload: Optional[Tuple[List[float], List[float]]] = None
 
-                # 1b. 16-Band Logarithmic dB Spectrum (Shared global ceiling preserves real audio shape)
+                # 1b. 16-Band Spectrum (Fixed KeyboardVisualizer-style Gain or Auto AGC)
                 if self.on_spectrum:
                     raw_bands = compute_goertzel_bands(samples, 8000, goertzel_coeffs, hann_window)
-                    # Gentle perceptual treble tilt (+0.85 dB/band) without erasing spectral shape
-                    band_dbs = [
-                        20.0 * math.log10(max(1e-6, val)) + idx * 0.85
-                        for idx, val in enumerate(raw_bands)
-                    ]
-
-                    frame_peak_db = max(band_dbs)
-                    if frame_peak_db > global_db_peak:
-                        global_db_peak = 0.70 * global_db_peak + 0.30 * frame_peak_db
+                    if self.fixed_gain is not None and self.fixed_gain > 0.0:
+                        # KeyboardVisualizer formula: deterministic nrml_ofst + nrml_scl * i, no runaway AGC
+                        gain_base = 16.0 * self.fixed_gain
+                        norm_bands = [
+                            max(0.0, min(1.0, (val * (1.0 + idx * 0.28) * gain_base) ** 0.85))
+                            for idx, val in enumerate(raw_bands)
+                        ]
                     else:
-                        # Floor at -24 dB so quiet speech/lectures stay subtle instead of maxing out
-                        global_db_peak = max(-24.0, global_db_peak - 0.04)
-
-                    db_window = 24.0
-                    floor_db = global_db_peak - db_window
-                    norm_bands = [
-                        max(0.0, min(1.0, (db - floor_db) / db_window)) ** 1.15
-                        for db in band_dbs
-                    ]
+                        band_dbs = [
+                            20.0 * math.log10(max(1e-6, val)) + idx * 0.85
+                            for idx, val in enumerate(raw_bands)
+                        ]
+                        frame_peak_db = max(band_dbs)
+                        if frame_peak_db > global_db_peak:
+                            global_db_peak = 0.70 * global_db_peak + 0.30 * frame_peak_db
+                        else:
+                            global_db_peak = max(-24.0, global_db_peak - 0.04)
+                        db_window = 24.0
+                        floor_db = global_db_peak - db_window
+                        norm_bands = [
+                            max(0.0, min(1.0, (db - floor_db) / db_window)) ** 1.15
+                            for db in band_dbs
+                        ]
 
                     # 5-tap spatial smoothing across columns for a clean, cohesive wave
                     spatial_bands: List[float] = []
@@ -288,19 +293,26 @@ class AudioEnergyMonitor:
                 if self.on_stereo_spectrum:
                     raw_l = compute_goertzel_bands(left_samples, 8000, stereo_coeffs, hann_window)
                     raw_r = compute_goertzel_bands(right_samples, 8000, stereo_coeffs, hann_window)
-                    min_st_peak = global_db_peak - 22.0
-                    st_window = 22.0
-
-                    def _norm_channel(raw_ch: List[float], peaks: List[float]) -> List[float]:
-                        out: List[float] = []
-                        for idx, val in enumerate(raw_ch):
-                            db = 20.0 * math.log10(max(1e-6, val))
-                            if db > peaks[idx]:
-                                peaks[idx] = 0.72 * peaks[idx] + 0.28 * db
-                            else:
-                                peaks[idx] = max(min_st_peak, peaks[idx] - 0.04)
-                            out.append(max(0.0, min(1.0, (db - (peaks[idx] - st_window)) / st_window)))
-                        return out
+                    if self.fixed_gain is not None and self.fixed_gain > 0.0:
+                        gain_base = 16.0 * self.fixed_gain
+                        def _norm_channel(raw_ch: List[float], peaks: List[float]) -> List[float]:
+                            return [
+                                max(0.0, min(1.0, (val * (1.0 + idx * 0.56) * gain_base) ** 0.85))
+                                for idx, val in enumerate(raw_ch)
+                            ]
+                    else:
+                        min_st_peak = global_db_peak - 22.0
+                        st_window = 22.0
+                        def _norm_channel(raw_ch: List[float], peaks: List[float]) -> List[float]:
+                            out: List[float] = []
+                            for idx, val in enumerate(raw_ch):
+                                db = 20.0 * math.log10(max(1e-6, val))
+                                if db > peaks[idx]:
+                                    peaks[idx] = 0.72 * peaks[idx] + 0.28 * db
+                                else:
+                                    peaks[idx] = max(min_st_peak, peaks[idx] - 0.04)
+                                out.append(max(0.0, min(1.0, (db - (peaks[idx] - st_window)) / st_window)))
+                            return out
 
                     stereo_payload = (
                         _norm_channel(raw_l, stereo_l_peaks),

@@ -349,6 +349,8 @@ class LightingEngine:
                     "theme_sync": self.theme_sync_enabled,
                     "audio_pulse": self.audio_pulse.enabled,
                     "audio_pulse_mode": self.audio_pulse.mode,
+                    "audio_pulse_palette": self.audio_pulse.palette_name,
+                    "audio_pulse_auto_palette": self.audio_pulse._auto_active_palette,
                     "locked": self.is_locked,
                     "fps": self.target_fps
                 }

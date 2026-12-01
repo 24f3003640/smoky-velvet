@@ -201,10 +201,17 @@ class AudioEnergyMonitor:
                             time.sleep(0.5)
                             continue
 
-                raw_bytes = self._process.stdout.read(chunk_size)
-                if not raw_bytes or len(raw_bytes) < chunk_size:
+                # Read exact chunk_size bytes so stereo L/R framing stays aligned
+                buf = bytearray()
+                while len(buf) < chunk_size and not self._stop_event.is_set():
+                    part = self._process.stdout.read(chunk_size - len(buf))
+                    if not part:
+                        break
+                    buf.extend(part)
+                if len(buf) < chunk_size:
                     time.sleep(0.02)
                     continue
+                raw_bytes = bytes(buf)
 
                 interleaved = struct.unpack(fmt, raw_bytes)
                 left_samples = interleaved[0::2]
@@ -319,10 +326,10 @@ class AudioEnergyMonitor:
 
                     if (now - last_genre_check) > 2.0:
                         last_genre_check = now
-                        if bass_ema > 0.44 and beat_rate_ema > 0.035:
+                        if bass_ema > 0.43 and beat_rate_ema > 0.024:
                             # Strong rhythmic kick/bass -> Pop / EDM / Hip-Hop
                             target_pal = "cyber"
-                        elif treble_ema > 0.24 and beat_rate_ema <= 0.035:
+                        elif treble_ema > 0.075 and beat_rate_ema <= 0.024:
                             # Airy / sparkling highs, relaxed tempo -> Ambient / Lo-Fi / Synth
                             target_pal = "aurora"
                         else:

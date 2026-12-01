@@ -144,7 +144,14 @@ def main():
         pomo_str = f"Active ({data.get('pomodoro_remaining')} remaining)" if data.get('pomodoro_active') else "Inactive"
         print(f"  • Pomodoro Timer:  {pomo_str}")
         print(f"  • Auto-Profile:    {'Active (Hyprland App Detection)' if data.get('auto_profile') else 'Disabled'}")
-        print(f"  • Audio Beat Pulse:{'Active (PipeWire)' if data.get('audio_pulse') else 'Disabled'}")
+        print(f"  • Theme Sync:      {'Active (Caelestia Wallpaper)' if data.get('theme_sync') else 'Disabled'}")
+        if data.get('audio_pulse'):
+            pal = data.get('audio_pulse_palette', 'fire')
+            pal_info = f"auto -> {data.get('audio_pulse_auto_palette', 'fire')}" if pal == "auto" else pal
+            audio_str = f"Active (PipeWire | mode: {data.get('audio_pulse_mode', 'adaptive')} | palette: {pal_info})"
+        else:
+            audio_str = "Disabled"
+        print(f"  • Audio Beat Pulse:{audio_str}")
         print(f"  • Typing Heatmap:  {'Active' if data.get('heatmap_enabled') else 'Disabled'}")
         print(f"  • System Telemetry:{'Active' if data.get('telemetry_enabled') else 'Disabled'}")
         print(f"  • Frame Rate:      {data.get('fps', 50):.0f} FPS")

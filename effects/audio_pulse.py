@@ -23,11 +23,12 @@ AUDIO_MODES: Dict[str, Tuple[Color, Color, Color, float, float]] = {
 }
 
 # URX-calibrated vertical gradient for Spectrum EQ bars (Bottom -> Top)
+# Low Blue channel above row 1 so Gold, Orange & Crimson stay vivid instead of washing out blue
 SPECTRUM_GRADIENT = Gradient([
-    (0.00, Color(0, 115, 255)),   # Deep Electric Sapphire (Bass/Foundation)
-    (0.45, Color(160, 18, 255)),  # Luminous Amethyst (Mids)
-    (0.80, Color(255, 10, 90)),   # Neon Rose Magenta
-    (1.00, Color(255, 28, 0)),    # Molten Amber/Crimson Peak
+    (0.00, Color(0, 140, 120)),   # Deep Emerald-Teal base
+    (0.35, Color(255, 42, 0)),    # Pure Warm Gold (zero blue)
+    (0.68, Color(255, 16, 0)),    # Fiery Amber-Orange
+    (1.00, Color(255, 0, 12)),    # Deep Ruby Crimson peak
 ])
 SPECTRUM_PEAK_CAP = Color(255, 52, 54)  # Calibrated Optical White peak dot
 
@@ -100,7 +101,7 @@ class AudioPulseEffect(Effect):
         return False
 
     def _render_spectrum(self, layout: KeyboardLayout, buffer: List[Optional[Tuple[Color, float]]]) -> None:
-        """Render 16-column Audio Spectrum / Peak-Meter EQ across the keyboard matrix."""
+        """Render 16-column Audio Spectrum / Peak-Meter EQ with smooth vertical anti-aliasing."""
         keys = getattr(layout, "keys", None)
         if not keys:
             return
@@ -109,21 +110,31 @@ class AudioPulseEffect(Effect):
             if key is None:
                 continue
 
-            band_idx = max(0, min(15, int(round(key.x - 0.5))))
-            level = self._bands[band_idx]
-            peak = self._band_peaks[band_idx]
-
-            # Normalize vertical position: bottom row (y=5.5) -> 0.08, top F-row (y=0.5) -> 0.95
-            row_pos = max(0.05, min(0.95, ((5.5 - key.y) / 5.0) * 0.87 + 0.08))
-
-            if level >= row_pos:
-                col = SPECTRUM_GRADIENT.sample(row_pos)
-                buffer[i] = (col, 0.95)
-            elif peak > 0.14 and abs(peak - row_pos) < 0.095:
-                buffer[i] = (SPECTRUM_PEAK_CAP, 0.90)
+            if i == self.origin_led:
+                # Spacebar spans central columns: average mid-bass/vocal bands (3..8)
+                level = sum(self._bands[3:9]) / 6.0
+                peak = max(self._band_peaks[3:9])
             else:
-                # Dim unlit keys above the bars so the EQ columns stand out cleanly
-                buffer[i] = (Color(0, 0, 0), 0.85)
+                band_idx = max(0, min(15, int(round(key.x - 0.5))))
+                level = self._bands[band_idx]
+                peak = self._band_peaks[band_idx]
+
+            # Row floor & ceiling in [0.0 .. 1.0] across 6 physical rows (y=5.5 bottom .. y=0.5 top)
+            row_idx = max(0.0, min(5.0, (5.5 - key.y)))
+            row_floor = row_idx / 6.0
+            row_span = 1.0 / 6.0
+
+            fill = max(0.0, min(1.0, (level - row_floor) / row_span))
+            if fill > 0.05:
+                col = SPECTRUM_GRADIENT.sample(min(1.0, row_floor + row_span * 0.5))
+                # Blend smoothly from dark trough to full bar color for silky sub-row motion
+                lit = Color(0, 0, 0).lerp(col, fill)
+                buffer[i] = (lit, 0.96)
+            elif peak > 0.16 and row_floor <= peak < (row_floor + row_span):
+                buffer[i] = (SPECTRUM_PEAK_CAP, 0.92)
+            else:
+                # Dim unlit keys above the bars so the EQ columns pop cleanly
+                buffer[i] = (Color(0, 0, 0), 0.90)
 
     def render(self, layout: KeyboardLayout, buffer: List[Optional[Tuple[Color, float]]]) -> None:
         if not self.enabled:

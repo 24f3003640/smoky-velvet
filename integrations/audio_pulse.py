@@ -28,17 +28,20 @@ def compute_goertzel_bands(
     samples: tuple[int, ...],
     sample_rate: int = 8000,
     coeffs: Optional[List[float]] = None,
+    window: Optional[List[float]] = None,
 ) -> List[float]:
-    """Compute 16 normalized frequency band magnitudes using the Goertzel algorithm."""
+    """Compute 16 normalized frequency band magnitudes using Hann-windowed Goertzel."""
     n = len(samples)
     if n == 0:
         return [0.0] * len(SPECTRUM_FREQS)
 
     if coeffs is None:
         coeffs = [2.0 * math.cos(2.0 * math.pi * f / sample_rate) for f in SPECTRUM_FREQS]
+    if window is None:
+        window = [0.5 * (1.0 - math.cos(2.0 * math.pi * i / max(1, n - 1))) for i in range(n)]
 
-    # Normalize int16 samples to [-1.0, 1.0] once
-    norm_samples = [s / 32768.0 for s in samples]
+    # Normalize int16 samples to [-1.0, 1.0] and apply Hann window to prevent spectral leakage
+    norm_samples = [(s / 32768.0) * w for s, w in zip(samples, window)]
     mags: List[float] = []
     for coeff in coeffs:
         s_prev = 0.0
@@ -48,7 +51,7 @@ def compute_goertzel_bands(
             s_prev2 = s_prev
             s_prev = s
         power = s_prev2 * s_prev2 + s_prev * s_prev - coeff * s_prev * s_prev2
-        mags.append(math.sqrt(max(0.0, power)) / (n * 0.5))
+        mags.append(math.sqrt(max(0.0, power)) / (n * 0.25))
     return mags
 
 
@@ -156,9 +159,10 @@ class AudioEnergyMonitor:
         last_accent_time = 0.0
         last_sink_check = time.monotonic()
 
-        # Precompute Goertzel coefficients & adaptive per-band AGC ceiling
+        # Precompute Hann window, Goertzel coefficients & shared global spectrum ceiling
+        hann_window = [0.5 * (1.0 - math.cos(2.0 * math.pi * i / (num_samples - 1))) for i in range(num_samples)]
         goertzel_coeffs = [2.0 * math.cos(2.0 * math.pi * f / 8000.0) for f in SPECTRUM_FREQS]
-        band_peaks = [0.02] * len(SPECTRUM_FREQS)
+        global_spec_peak = 0.025
         smooth_bands = [0.0] * len(SPECTRUM_FREQS)
 
         while not self._stop_event.is_set():
@@ -211,19 +215,20 @@ class AudioEnergyMonitor:
                 if self.on_energy:
                     self.on_energy(smooth_energy)
 
-                # 1b. 16-Band Logarithmic Spectrum EQ (Bass -> Mids -> Treble)
+                # 1b. 16-Band Logarithmic Spectrum EQ (Shared global AGC preserves real musical shape)
                 if self.on_spectrum:
-                    raw_bands = compute_goertzel_bands(samples, 8000, goertzel_coeffs)
-                    # Slight gentle treble boost (+3dB/oct feel) so vocals & strings match kick drums
-                    for idx, val in enumerate(raw_bands):
-                        weighted = val * (1.0 + idx * 0.14)
-                        band_peaks[idx] = max(band_peaks[idx] * 0.992, weighted, 0.008)
-                        norm_val = min(1.0, (weighted / band_peaks[idx]) ** 0.85)
-                        # Fast attack, smooth musical release
+                    raw_bands = compute_goertzel_bands(samples, 8000, goertzel_coeffs, hann_window)
+                    # Gentle perceptual treble compensation (+3dB/oct) without boosting noise floor
+                    weighted_bands = [val * (1.0 + idx * 0.16) for idx, val in enumerate(raw_bands)]
+                    frame_max = max(weighted_bands)
+                    global_spec_peak = max(global_spec_peak * 0.994, frame_max, 0.015)
+
+                    for idx, w in enumerate(weighted_bands):
+                        norm_val = min(1.0, max(0.0, (w / global_spec_peak) ** 0.72))
                         if norm_val > smooth_bands[idx]:
-                            smooth_bands[idx] = 0.35 * smooth_bands[idx] + 0.65 * norm_val
+                            smooth_bands[idx] = 0.25 * smooth_bands[idx] + 0.75 * norm_val
                         else:
-                            smooth_bands[idx] = 0.78 * smooth_bands[idx] + 0.22 * norm_val
+                            smooth_bands[idx] = 0.72 * smooth_bands[idx] + 0.28 * norm_val
                     self.on_spectrum(list(smooth_bands))
 
                 # 2. Beat & Melodic Note Strike Detection

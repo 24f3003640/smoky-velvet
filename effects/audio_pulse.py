@@ -255,6 +255,10 @@ class AudioPulseEffect(Effect):
             if key is None:
                 continue
 
+            # Keep top F-row clean in user's active base theme
+            if key.y < 1.0:
+                continue
+
             existing = buffer[i]
 
             if self.mode == "stereo":
@@ -278,10 +282,10 @@ class AudioPulseEffect(Effect):
                 band_idx = max(0, min(15, int(round(key.x - 0.5))))
                 level = self._bands[band_idx]
 
-            # Map all 6 rows (y=5.5 Bottom .. y=0.5 F-row) across [0.0 .. 1.0]
-            row_idx = max(0.0, min(5.0, 5.5 - key.y))
-            row_floor = row_idx / 6.0
-            row_span = 1.0 / 6.0
+            # Map lower 5 rows (y=5.5 Bottom .. y=1.75 Num row) across [0.0 .. 1.0]
+            row_idx = max(0.0, min(4.0, (5.5 - key.y) / 0.9375))
+            row_floor = row_idx / 5.0
+            row_span = 1.0 / 5.0
 
             fill = max(0.0, min(1.0, (level - row_floor) / row_span))
             if fill > 0.04:

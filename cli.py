@@ -85,7 +85,7 @@ def main():
     pulse_parser = subparsers.add_parser("audio-pulse", help="Toggle PipeWire music visualizer / beat pulse across keys")
     pulse_parser.add_argument("state", nargs="?", choices=["on", "off", "center", "stereo", "spectrum", "wave", "adaptive", "pop", "classical", "ink"], help="Enable/disable or select preset (center, stereo, spectrum, wave, adaptive, pop, classical, ink)")
     pulse_parser.add_argument("--mode", choices=["center", "stereo", "spectrum", "wave", "adaptive", "pop", "classical", "ink"], default=None, help="Audio visualizer preset")
-    pulse_parser.add_argument("--palette", choices=["fire", "cyber", "white", "theme"], default=None, help="Audio visualizer color palette (fire, cyber, white, theme)")
+    pulse_parser.add_argument("--palette", choices=["auto", "fire", "cyber", "aurora", "white", "theme"], default=None, help="Audio visualizer color palette (auto = genre-adaptive, fire, cyber, aurora, white, theme)")
 
     # theme-sync
     sync_parser = subparsers.add_parser("theme-sync", help="Sync keyboard colors with Caelestia wallpaper/system theme")

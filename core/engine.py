@@ -87,6 +87,7 @@ class LightingEngine:
             on_energy=self.audio_pulse.set_energy,
             on_spectrum=self.audio_pulse.set_spectrum,
             on_stereo_spectrum=self.audio_pulse.set_stereo_spectrum,
+            on_genre_hint=self.audio_pulse.set_genre_hint,
         )
 
         self.auto_profile_enabled = False

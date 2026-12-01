@@ -78,11 +78,13 @@ class AudioEnergyMonitor:
         on_energy: Optional[Callable[[float], None]] = None,
         on_spectrum: Optional[Callable[[List[float]], None]] = None,
         on_stereo_spectrum: Optional[Callable[[List[float], List[float]], None]] = None,
+        on_genre_hint: Optional[Callable[[str], None]] = None,
     ):
         self.on_beat = on_beat
         self.on_energy = on_energy
         self.on_spectrum = on_spectrum
         self.on_stereo_spectrum = on_stereo_spectrum
+        self.on_genre_hint = on_genre_hint
         self._thread: Optional[threading.Thread] = None
         self._process: Optional[subprocess.Popen] = None
         self._stop_event = threading.Event()
@@ -170,6 +172,14 @@ class AudioEnergyMonitor:
         stereo_l_peaks = [-24.0] * 8
         stereo_r_peaks = [-24.0] * 8
         global_db_peak = -24.0
+
+        # Real-time spectral genre classifier state (for --palette auto)
+        bass_ema = 0.33
+        mid_ema = 0.33
+        treble_ema = 0.33
+        beat_rate_ema = 0.0
+        last_genre_check = time.monotonic()
+        current_genre_palette = "fire"
 
         while not self._stop_event.is_set():
             try:
@@ -289,10 +299,39 @@ class AudioEnergyMonitor:
                 delta = rms - last_rms
                 last_rms = rms
 
+                beat_fired = False
                 if delta > (dynamic_range * 0.14) and (now - last_accent_time) > 0.13:
                     accent_intensity = min(1.0, (delta / dynamic_range) * 2.4 + 0.35)
                     self.on_beat(accent_intensity)
                     last_accent_time = now
+                    beat_fired = True
+
+                # 3. Spectral Genre Classifier (updates smoothly every ~2s)
+                if self.on_genre_hint and self.on_spectrum:
+                    b_sum = sum(raw_bands[:4]) + 1e-6
+                    m_sum = sum(raw_bands[4:11]) + 1e-6
+                    t_sum = sum(raw_bands[11:]) + 1e-6
+                    tot = b_sum + m_sum + t_sum
+                    bass_ema = 0.96 * bass_ema + 0.04 * (b_sum / tot)
+                    mid_ema = 0.96 * mid_ema + 0.04 * (m_sum / tot)
+                    treble_ema = 0.96 * treble_ema + 0.04 * (t_sum / tot)
+                    beat_rate_ema = 0.97 * beat_rate_ema + (0.03 if beat_fired else 0.0)
+
+                    if (now - last_genre_check) > 2.0:
+                        last_genre_check = now
+                        if bass_ema > 0.44 and beat_rate_ema > 0.035:
+                            # Strong rhythmic kick/bass -> Pop / EDM / Hip-Hop
+                            target_pal = "cyber"
+                        elif treble_ema > 0.24 and beat_rate_ema <= 0.035:
+                            # Airy / sparkling highs, relaxed tempo -> Ambient / Lo-Fi / Synth
+                            target_pal = "aurora"
+                        else:
+                            # Mid-focused harmonic warmth -> Classical / Acoustic / Piano
+                            target_pal = "fire"
+
+                        if target_pal != current_genre_palette:
+                            current_genre_palette = target_pal
+                            self.on_genre_hint(target_pal)
 
             except Exception as e:
                 logger.debug(f"Audio monitor loop error: {e}")

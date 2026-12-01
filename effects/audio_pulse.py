@@ -41,6 +41,11 @@ AUDIO_PALETTES: Dict[str, Gradient] = {
         (0.50, Color(175, 10, 255)),  # Luminous Amethyst
         (1.00, Color(255, 0, 65)),    # Neon Rose Magenta
     ]),
+    "aurora": Gradient([
+        (0.00, Color(0, 125, 115)),   # Deep Emerald-Teal
+        (0.50, Color(0, 95, 255)),    # Electric Sapphire
+        (1.00, Color(165, 12, 255)),  # Luminous Violet
+    ]),
     "white": Gradient([
         (0.00, Color(180, 36, 38)),   # Soft Daylight White
         (0.50, Color(255, 52, 54)),   # Calibrated Pure White (#FF3436)
@@ -56,6 +61,8 @@ class AudioPulseEffect(Effect):
         self.enabled = False
         self.mode = "adaptive"
         self.palette_name = "fire"
+        self._auto_palette = False
+        self._auto_active_palette = "fire"
         self._theme_gradient = AUDIO_PALETTES["fire"]
         self.swell_color, self.note_color, self.heartbeat_color, self.pulse_duration, self.swell_strength = AUDIO_MODES["adaptive"]
         self.set_mode(mode)
@@ -94,10 +101,20 @@ class AudioPulseEffect(Effect):
 
     def set_palette(self, palette: str) -> bool:
         key = palette.lower().strip()
-        if key not in ("fire", "cyber", "white", "theme"):
+        if key == "auto":
+            self.palette_name = "auto"
+            self._auto_palette = True
+            return True
+        if key not in ("fire", "cyber", "aurora", "white", "theme"):
             return False
         self.palette_name = key
+        self._auto_palette = False
         return True
+
+    def set_genre_hint(self, palette: str) -> None:
+        """Called by AudioEnergyMonitor when spectral genre changes (used in 'auto' palette)."""
+        if palette in AUDIO_PALETTES:
+            self._auto_active_palette = palette
 
     def update_theme_colors(self, base_col: Color, ripple_col: Color) -> None:
         """Called when active profile or wallpaper theme changes so 'theme' palette stays synced."""
@@ -109,6 +126,8 @@ class AudioPulseEffect(Effect):
         ])
 
     def _active_gradient(self) -> Gradient:
+        if self._auto_palette:
+            return AUDIO_PALETTES.get(self._auto_active_palette, AUDIO_PALETTES["fire"])
         if self.palette_name == "theme":
             return self._theme_gradient
         return AUDIO_PALETTES.get(self.palette_name, AUDIO_PALETTES["fire"])

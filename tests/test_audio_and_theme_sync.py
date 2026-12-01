@@ -53,9 +53,13 @@ class TestAudioAndThemeSync(unittest.TestCase):
             self.assertTrue(eff.set_mode(mode))
             self.assertEqual(eff.mode, mode)
 
-        for pal in ("fire", "cyber", "white", "theme"):
+        for pal in ("auto", "fire", "cyber", "aurora", "white", "theme"):
             self.assertTrue(eff.set_palette(pal))
             self.assertEqual(eff.palette_name, pal)
+
+        eff.set_palette("auto")
+        eff.set_genre_hint("cyber")
+        self.assertEqual(eff._auto_active_palette, "cyber")
 
         self.assertFalse(eff.set_mode("unknown_genre"))
         self.assertFalse(eff.set_palette("unknown_palette"))
